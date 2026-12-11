@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFF159" />
+  <title>Ruta de entregas · Zona Norte</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">📦</span>
+        <div>
+          <h1 class="brand-title">Orden de entregas</h1>
+          <p class="brand-sub">Envíos Extra · Zona Norte GBA</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="btn-settings" class="icon-btn" aria-expanded="false" aria-controls="settings-panel" title="Ajustes de distancia y agrupación">
+          ⚙️ Ajustes
+        </button>
+      </div>
+    </div>
+    <div id="provider-strip" class="provider-strip" hidden></div>
+  </header>
+
+  <!-- Panel configurable de umbrales (Paso 6 y Regla de distancia grande) -->
+  <section id="settings-panel" class="settings-panel" hidden>
+    <div class="container">
+      <div class="card settings-card">
+        <div class="settings-head">
+          <h2>Ajustes del recorrido</h2>
+          <button type="button" id="btn-close-settings" class="text-btn">Cerrar</button>
+        </div>
+        <div class="field-grid">
+          <label class="field">
+            <span class="field-label">Agrupar pedidos a menos de (km entre sí)</span>
+            <input type="number" id="inp-group-km" min="0.5" max="15" step="0.5" value="2.5" inputmode="decimal" />
+            <span class="field-hint">Pedidos cercanos dentro de este radio se entregan juntos en el mismo bloque.</span>
+          </label>
+          <label class="field">
+            <span class="field-label">Avisar "queda lejos" a partir de (km por ruta)</span>
+            <input type="number" id="inp-far-km" min="3" max="100" step="1" value="15" inputmode="numeric" />
+            <span class="field-hint">Si el primer grupo supera este umbral, te mostramos el aviso explícito.</span>
+          </label>
+        </div>
+        <div class="settings-actions">
+          <button type="button" id="btn-apply-settings" class="btn btn-primary">Guardar ajustes</button>
+          <button type="button" id="btn-reset-all" class="btn btn-ghost-danger">Borrar reparto actual</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Navegación de pasos -->
+  <nav class="stepper" aria-label="Pasos">
+    <div class="container stepper-inner">
+      <button type="button" class="step-pill active" data-step="1">1. Salida</button>
+      <button type="button" class="step-pill" data-step="2">2. Capturas</button>
+      <button type="button" class="step-pill" data-step="3">3. Revisar (<span id="count-entries">0</span>)</button>
+      <button type="button" class="step-pill" data-step="4">4. Ruta</button>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <div id="global-alert" class="alert alert-error" hidden></div>
+
+    <!-- PASO 1: PUNTO DE PARTIDA -->
+    <section id="step-1" class="step-section">
+      <div class="card">
+        <h2 class="step-title">¿Desde dónde salís hoy?</h2>
+        <p class="step-desc">Marcá tu punto de partida para calcular los kilómetros reales de manejo y ordenar del más lejano al más cercano.</p>
+
+        <button type="button" id="btn-gps" class="btn btn-gps">
+          <span class="btn-icon" aria-hidden="true">📍</span>
+          <span>Usar mi ubicación actual</span>
+        </button>
+
+        <div id="gps-status" class="status-msg" hidden></div>
+
+        <div class="divider"><span>o escribí una dirección a mano</span></div>
+
+        <form id="form-origin" class="search-row" autocomplete="off">
+          <input
+            type="text"
+            id="inp-origin"
+            placeholder="Ej: Av. Ángel T. de Alvear 2600, Don Torcuato"
+            aria-label="Dirección del punto de partida"
+          />
+          <button type="submit" id="btn-search-origin" class="btn btn-secondary">Buscar</button>
+        </form>
+
+        <div class="quick-presets">
+          <span class="preset-label">Accesos rápidos:</span>
+          <button type="button" class="chip" data-preset="torcuato">Depósito Don Torcuato (Ruta 202)</button>
+          <button type="button" class="chip" data-preset="pacheco">Centro Gral. Pacheco</button>
+        </div>
+
+        <div id="origin-candidates" class="candidates-list" hidden></div>
+
+        <div id="origin-saved" class="saved-origin" hidden>
+          <div class="saved-origin-info">
+            <span class="saved-tag">Punto de partida guardado</span>
+            <strong id="origin-label"></strong>
+            <span id="origin-coords" class="coords-text"></span>
+          </div>
+          <button type="button" id="btn-to-step-2" class="btn btn-primary btn-block">
+            Continuar a subir capturas
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PASO 2: SUBIR CAPTURAS -->
+    <section id="step-2" class="step-section" hidden>
+      <div class="card">
+        <h2 class="step-title">Ahora subí todas las capturas de tus pedidos</h2>
+        <p class="step-desc">Podés elegir varias imágenes a la vez. La IA va a leer calle, altura, localidad y observaciones sin inventar ningún dato.</p>
+
+        <label for="inp-screenshots" class="upload-box" id="upload-dropzone">
+          <input type="file" id="inp-screenshots" accept="image/*" multiple hidden />
+          <span class="upload-icon" aria-hidden="true">📲</span>
+          <span class="upload-main">Elegir capturas de pantalla</span>
+          <span class="upload-hint">Tocá acá para seleccionar una o varias fotos</span>
+        </label>
+
+        <div id="upload-queue" class="upload-queue" hidden></div>
+
+        <div class="divider"><span>opciones para probar o cargar a mano</span></div>
+
+        <div class="stack-sm">
+          <button type="button" id="btn-load-demo" class="btn btn-secondary btn-block">
+            Cargar caso de prueba (10 direcciones reales de Zona Norte)
+          </button>
+          <button type="button" id="btn-manual-from-2" class="btn btn-outline btn-block">
+            Agregar dirección a mano
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PASO 3: REVISAR LO QUE LEYÓ LA IA -->
+    <section id="step-3" class="step-section" hidden>
+      <div class="card">
+        <div class="section-header-row">
+          <div>
+            <h2 class="step-title">Revisá las direcciones leídas</h2>
+            <p class="step-desc">Chequeá lo que leyó la IA antes de calcular. Si ves algo mal o con aviso, corregilo acá mismo.</p>
+          </div>
+        </div>
+
+        <div id="review-summary" class="review-summary"></div>
+        <div id="entries-list" class="entries-list"></div>
+
+        <div class="stack-sm top-gap">
+          <button type="button" id="btn-add-entry" class="btn btn-outline btn-block">
+            + Agregar otro pedido a mano
+          </button>
+          <button type="button" id="btn-more-screenshots" class="btn btn-outline btn-block">
+            + Subir más capturas
+          </button>
+        </div>
+      </div>
+
+      <div class="sticky-bottom-cta">
+        <button type="button" id="btn-calculate" class="btn btn-primary btn-lg btn-block">
+          Confirmar y armar orden de entrega
+        </button>
+      </div>
+    </section>
+
+    <!-- PASO 4: RESULTADO ORDENADO + MAPA + DUDOSAS -->
+    <section id="step-4" class="step-section" hidden>
+      <!-- Barra de progreso de entregas -->
+      <div id="delivery-progress-card" class="card progress-card" hidden>
+        <div class="progress-row">
+          <div>
+            <strong id="progress-title">0 de 0 paradas entregadas</strong>
+            <p id="progress-sub" class="progress-sub"></p>
+          </div>
+          <button type="button" id="btn-edit-entries" class="btn btn-outline btn-sm">Editar lista</button>
+        </div>
+        <div class="progress-bar-track">
+          <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- REGLA DE DIRECCIONES DUDOSAS (bien visible aparte) -->
+      <div id="doubtful-section" class="card doubtful-card" hidden>
+        <div class="doubtful-header">
+          <span class="doubtful-icon" aria-hidden="true">⚠️</span>
+          <div>
+            <h2 class="doubtful-title">Direcciones que no pude interpretar bien</h2>
+            <p class="doubtful-msg">Estas direcciones no las pude interpretar bien, miralas y chequealas vos. No las metí en el orden para no mandarte a cualquier lado.</p>
+          </div>
+        </div>
+        <div id="doubtful-list" class="doubtful-list"></div>
+      </div>
+
+      <!-- REGLA DE DISTANCIA GRANDE -->
+      <div id="far-warning" class="card far-banner" hidden>
+        <span class="far-icon" aria-hidden="true">🛣️</span>
+        <p id="far-warning-text"></p>
+      </div>
+
+      <!-- MAPA -->
+      <div class="card map-card">
+        <div class="map-head">
+          <h2 class="map-title">Mapa del recorrido</h2>
+          <button type="button" id="btn-fit-map" class="text-btn">Ver todo</button>
+        </div>
+        <div id="map" class="map-box" aria-label="Mapa de entregas"></div>
+      </div>
+
+      <!-- LISTA ORDENADA -->
+      <div id="route-container" class="route-container"></div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

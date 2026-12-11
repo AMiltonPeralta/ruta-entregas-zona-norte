@@ -1,0 +1,15 @@
+{
+  "name": "ruta-entregas-zona-norte",
+  "version": "0.1.0",
+  "description": "Ordena las entregas de Envíos Extra (zona norte GBA) a partir de capturas de pantalla.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/",
+    "prueba10": "node scripts/prueba-10-direcciones.js"
+  }
+}

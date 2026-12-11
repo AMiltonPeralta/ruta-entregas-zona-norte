@@ -1,0 +1,1112 @@
+// App cliente para repartidores de Envíos Extra (Zona Norte GBA).
+// Sin frameworks pesados: rápida en 4G y guarda el estado en el celular.
+
+const STORAGE_KEY = 'ruta_entregas_zn_v1';
+
+const PRESETS = {
+  torcuato: {
+    lat: -34.4981,
+    lng: -58.6287,
+    label: 'Depósito Don Torcuato (Ruta 202 y Panamericana, Tigre)',
+  },
+  pacheco: {
+    lat: -34.4587,
+    lng: -58.6298,
+    label: 'General Pacheco (Ruta 197, Tigre)',
+  },
+};
+
+// Caso de prueba con direcciones reales de Zona Norte:
+// - 10 direcciones válidas (incluye 2 paquetes en la misma dirección en Pilar -> 1 sola parada con 2 paquetes)
+// - 2 direcciones dudosas a propósito (una sin altura y otra ambigua) para verificar la Regla de Direcciones Dudosas.
+const DEMO_ENTRIES = [
+  {
+    texto_original: 'Pedido #4011 · Rivadavia 660, Pilar · Timbre 2, portón negro',
+    calle: 'Rivadavia',
+    altura: '660',
+    localidad: 'Pilar',
+    piso: null,
+    depto: null,
+    observaciones: 'Timbre 2, portón negro',
+    destinatario: 'Lucía Gómez',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4012 · Rivadavia 660, Pilar · Mismo domicilio, recibe guardia',
+    calle: 'Rivadavia',
+    altura: '660',
+    localidad: 'Pilar',
+    piso: null,
+    depto: null,
+    observaciones: 'Recibe guardia',
+    destinatario: 'Lucía Gómez',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4013 · Tucumán 450, Pilar · Piso 3 Depto B',
+    calle: 'Tucumán',
+    altura: '450',
+    localidad: 'Pilar',
+    piso: '3',
+    depto: 'B',
+    observaciones: 'Encargado hasta las 17 hs',
+    destinatario: 'Martín Sosa',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4014 · Lorenzo López 500, Pilar · Local comercial a la calle',
+    calle: 'Lorenzo López',
+    altura: '500',
+    localidad: 'Pilar',
+    piso: null,
+    depto: null,
+    observaciones: 'Local comercial a la calle',
+    destinatario: 'Ferretería Norte',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4015 · Eugenia Tapia de Cruz 600, Belén de Escobar',
+    calle: 'Tapia de Cruz',
+    altura: '600',
+    localidad: 'Belén de Escobar',
+    piso: null,
+    depto: null,
+    observaciones: null,
+    destinatario: 'Carla Benítez',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4016 · Colón 600, Belén de Escobar · Casa rejas blancas',
+    calle: 'Colón',
+    altura: '600',
+    localidad: 'Belén de Escobar',
+    piso: null,
+    depto: null,
+    observaciones: 'Casa rejas blancas',
+    destinatario: 'Diego Pereyra',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4017 · Belgrano 1000, Garín · Al lado del kiosco',
+    calle: 'Belgrano',
+    altura: '1000',
+    localidad: 'Garín',
+    piso: null,
+    depto: null,
+    observaciones: 'Al lado del kiosco',
+    destinatario: 'Sofía Ruiz',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4018 · Paunero 1500, San Miguel · Depto PB 1',
+    calle: 'Paunero',
+    altura: '1500',
+    localidad: 'San Miguel',
+    piso: 'PB',
+    depto: '1',
+    observaciones: null,
+    destinatario: 'Nicolás Acosta',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4019 · Av. Cazón 1200, Tigre · Recepción oficina',
+    calle: 'Cazón',
+    altura: '1200',
+    localidad: 'Tigre',
+    piso: null,
+    depto: null,
+    observaciones: 'Recepción oficina',
+    destinatario: 'Estudio Delta',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4020 · Av. Italia 900, Tigre',
+    calle: 'Italia',
+    altura: '900',
+    localidad: 'Tigre',
+    piso: null,
+    depto: null,
+    observaciones: null,
+    destinatario: 'Paula Medina',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4021 · Hipólito Yrigoyen 1000, General Pacheco · Portón verde',
+    calle: 'Hipólito Yrigoyen',
+    altura: '1000',
+    localidad: 'General Pacheco',
+    piso: null,
+    depto: null,
+    observaciones: 'Portón verde',
+    destinatario: 'Hernán Díaz',
+    paquetes: 1,
+    problemas: [],
+  },
+  {
+    texto_original: 'Pedido #4022 · Estrada 800, Don Torcuato · Casa esquina',
+    calle: 'Estrada',
+    altura: '800',
+    localidad: 'Don Torcuato',
+    piso: null,
+    depto: null,
+    observaciones: 'Casa esquina',
+    destinatario: 'Valeria Castro',
+    paquetes: 1,
+    problemas: [],
+  },
+  // Dos casos dudosos intencionales para comprobar que NO adivina:
+  {
+    texto_original: 'Pedido #4023 · Sarmiento S/N, Don Torcuato · Portón madera (altura cortada en captura)',
+    calle: 'Sarmiento',
+    altura: null,
+    localidad: 'Don Torcuato',
+    piso: null,
+    depto: null,
+    observaciones: 'Portón madera',
+    destinatario: 'Jorge Paz',
+    paquetes: 1,
+    problemas: ['Altura faltante'],
+  },
+  {
+    texto_original: 'Pedido #4024 · Alvear 1500, Don Torcuato · (puede ser Marcelo T. de Alvear o Ángel T. de Alvear)',
+    calle: 'Alvear',
+    altura: '1500',
+    localidad: 'Don Torcuato',
+    piso: null,
+    depto: null,
+    observaciones: null,
+    destinatario: 'Romina Vera',
+    paquetes: 1,
+    problemas: [],
+  },
+];
+
+let state = loadState();
+let currentStep = state.plan ? 4 : state.entries.length ? 3 : state.origin ? 2 : 1;
+let mapInstance = null;
+let markersLayer = null;
+let serverStatus = null;
+
+function defaultState() {
+  return {
+    origin: null,
+    entries: [],
+    plan: null,
+    delivered: {},
+    settings: { groupKm: 2.5, farKm: 15 },
+  };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaultState();
+    const parsed = JSON.parse(raw);
+    return {
+      ...defaultState(),
+      ...parsed,
+      settings: { ...defaultState().settings, ...(parsed.settings || {}) },
+      delivered: parsed.delivered || {},
+    };
+  } catch {
+    return defaultState();
+  }
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Si el storage está lleno, seguimos en memoria.
+  }
+}
+
+function uid() {
+  return 'p_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+}
+
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtKm(n) {
+  return Number(n).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+const $ = (id) => document.getElementById(id);
+
+function showError(msg) {
+  const el = $('global-alert');
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.textContent = msg;
+  el.hidden = false;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/* =========================== Navegación de pasos =========================== */
+
+function goStep(step) {
+  showError(null);
+  currentStep = step;
+  for (let i = 1; i <= 4; i++) {
+    $(`step-${i}`).hidden = i !== step;
+  }
+  document.querySelectorAll('.step-pill').forEach((btn) => {
+    const s = Number(btn.dataset.step);
+    btn.classList.toggle('active', s === step);
+    const done =
+      (s === 1 && Boolean(state.origin)) ||
+      (s === 2 && state.entries.length > 0) ||
+      (s === 3 && Boolean(state.plan)) ||
+      (s === 4 && Boolean(state.plan));
+    btn.classList.toggle('done', done);
+  });
+  $('count-entries').textContent = String(state.entries.length);
+
+  if (step === 1) renderOrigin();
+  if (step === 3) renderEntries();
+  if (step === 4) {
+    renderPlan();
+    setTimeout(() => {
+      if (mapInstance) mapInstance.invalidateSize();
+    }, 80);
+  }
+}
+
+document.querySelectorAll('.step-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = Number(btn.dataset.step);
+    if (target >= 2 && !state.origin) {
+      showError('Primero elegí tu punto de partida en el Paso 1.');
+      return goStep(1);
+    }
+    if (target === 4 && !state.plan) {
+      showError('Todavía no calculaste el recorrido. Revisá las direcciones y tocá "Confirmar y armar orden".');
+      return goStep(state.entries.length ? 3 : 2);
+    }
+    goStep(target);
+  });
+});
+
+/* =========================== Estado del servidor y Ajustes =========================== */
+
+async function initServerStatus() {
+  try {
+    const res = await fetch('/api/estado');
+    serverStatus = await res.json();
+    const strip = $('provider-strip');
+    const tags = [];
+    if (serverStatus.ia) {
+      tags.push(`<span class="provider-tag">IA visión: lista</span>`);
+    } else {
+      tags.push(`<span class="provider-tag warn">Falta GEMINI_API_KEY en .env para leer capturas con IA</span>`);
+    }
+    tags.push(
+      `<span class="provider-tag">Mapa: ${serverStatus.mapa === 'google' ? 'Google Maps' : 'Georef + OpenStreetMap'}</span>`,
+    );
+    tags.push(
+      `<span class="provider-tag">Rutas: ${serverStatus.rutas === 'google' ? 'Google Routes' : 'OSRM manejo real'}</span>`,
+    );
+    strip.innerHTML = tags.join('');
+    strip.hidden = false;
+  } catch {
+    // silencioso
+  }
+}
+
+$('inp-group-km').value = state.settings.groupKm;
+$('inp-far-km').value = state.settings.farKm;
+
+$('btn-settings').addEventListener('click', () => {
+  const panel = $('settings-panel');
+  const open = panel.hidden;
+  panel.hidden = !open;
+  $('btn-settings').setAttribute('aria-expanded', String(open));
+});
+
+$('btn-close-settings').addEventListener('click', () => {
+  $('settings-panel').hidden = true;
+  $('btn-settings').setAttribute('aria-expanded', 'false');
+});
+
+$('btn-apply-settings').addEventListener('click', async () => {
+  const g = Number($('inp-group-km').value);
+  const f = Number($('inp-far-km').value);
+  if (Number.isFinite(g) && g >= 0.2 && g <= 20) state.settings.groupKm = g;
+  if (Number.isFinite(f) && f >= 1 && f <= 200) state.settings.farKm = f;
+  saveState();
+  $('settings-panel').hidden = true;
+  if (state.plan && state.origin && state.entries.length) {
+    await calculateRoute();
+  }
+});
+
+$('btn-reset-all').addEventListener('click', () => {
+  if (!confirm('¿Seguro que querés borrar todos los pedidos y empezar un reparto nuevo?')) return;
+  const keepSettings = state.settings;
+  state = { ...defaultState(), settings: keepSettings };
+  saveState();
+  $('upload-queue').innerHTML = '';
+  $('upload-queue').hidden = true;
+  $('settings-panel').hidden = true;
+  goStep(1);
+});
+
+/* =========================== Paso 1: Punto de partida =========================== */
+
+function setOrigin(origin) {
+  state.origin = origin;
+  state.plan = null;
+  saveState();
+  $('origin-candidates').hidden = true;
+  renderOrigin();
+}
+
+function renderOrigin() {
+  const box = $('origin-saved');
+  if (!state.origin) {
+    box.hidden = true;
+    return;
+  }
+  $('origin-label').textContent = state.origin.label;
+  $('origin-coords').textContent = `Coordenadas: ${state.origin.lat.toFixed(5)}, ${state.origin.lng.toFixed(5)}`;
+  box.hidden = false;
+}
+
+$('btn-gps').addEventListener('click', () => {
+  const status = $('gps-status');
+  if (!navigator.geolocation) {
+    status.textContent = 'Tu navegador no permite usar el GPS. Escribí la dirección de salida abajo.';
+    status.hidden = false;
+    return;
+  }
+  status.textContent = 'Buscando tu ubicación por GPS...';
+  status.hidden = false;
+  $('btn-gps').disabled = true;
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      $('btn-gps').disabled = false;
+      status.hidden = true;
+      setOrigin({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        label: `Mi ubicación GPS (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
+      });
+    },
+    (err) => {
+      $('btn-gps').disabled = false;
+      const msg =
+        err.code === 1
+          ? 'No diste permiso de ubicación. Habilitalo en el navegador o escribí la dirección a mano.'
+          : 'No pude tomar señal de GPS. Probá de nuevo o escribí la dirección a mano.';
+      status.textContent = msg;
+      status.hidden = false;
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
+  );
+});
+
+$('form-origin').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const texto = $('inp-origin').value.trim();
+  if (!texto) return;
+  const btn = $('btn-search-origin');
+  const list = $('origin-candidates');
+  btn.disabled = true;
+  btn.textContent = 'Buscando...';
+  showError(null);
+  try {
+    const res = await fetch('/api/buscar-lugar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texto }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'No pude buscar esa dirección.');
+    const cands = data.candidatos || [];
+    if (!cands.length) {
+      list.innerHTML = `<div class="status-msg">No encontré esa dirección. Probá agregando la localidad (ej: "Don Torcuato" o "Pilar").</div>`;
+      list.hidden = false;
+      return;
+    }
+    if (cands.length === 1) {
+      setOrigin(cands[0]);
+      return;
+    }
+    list.innerHTML = cands
+      .map(
+        (c, idx) =>
+          `<button type="button" class="candidate-btn" data-cidx="${idx}">📍 ${esc(c.label)}</button>`,
+      )
+      .join('');
+    list.hidden = false;
+    list.querySelectorAll('.candidate-btn').forEach((b) => {
+      b.addEventListener('click', () => setOrigin(cands[Number(b.dataset.cidx)]));
+    });
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Buscar';
+  }
+});
+
+document.querySelectorAll('[data-preset]').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    const p = PRESETS[chip.dataset.preset];
+    if (p) setOrigin({ ...p });
+  });
+});
+
+$('btn-to-step-2').addEventListener('click', () => goStep(2));
+
+/* =========================== Paso 2: Subir capturas =========================== */
+
+// Achica capturas enormes en el celular para que suban rápido y se lean perfecto.
+function fileToCompressedDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No pude abrir la imagen.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(reader.result);
+      img.onload = () => {
+        const maxSide = 1800;
+        let { width, height } = img;
+        if (width <= maxSide && height <= maxSide && file.size < 1_800_000) {
+          return resolve(reader.result);
+        }
+        const scale = Math.min(maxSide / width, maxSide / height, 1);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+$('inp-screenshots').addEventListener('change', async (ev) => {
+  const files = Array.from(ev.target.files || []);
+  ev.target.value = '';
+  if (!files.length) return;
+  showError(null);
+
+  const queue = $('upload-queue');
+  queue.hidden = false;
+
+  let totalAdded = 0;
+  for (const file of files) {
+    const row = document.createElement('div');
+    row.className = 'upload-item';
+    const thumbUrl = URL.createObjectURL(file);
+    row.innerHTML = `
+      <img class="upload-thumb" src="${thumbUrl}" alt="" />
+      <div class="upload-item-info">
+        <div class="upload-item-name">${esc(file.name)}</div>
+        <div class="upload-item-state">Leyendo direcciones con IA...</div>
+      </div>
+    `;
+    queue.appendChild(row);
+    const stEl = row.querySelector('.upload-item-state');
+
+    try {
+      const dataUrl = await fileToCompressedDataUrl(file);
+      const res = await fetch('/api/leer-captura', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: dataUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al leer la captura.');
+      const pedidos = data.pedidos || [];
+      for (const p of pedidos) {
+        state.entries.push({ ...p, id: uid(), confirmada: false, forced: null });
+        totalAdded++;
+      }
+      stEl.textContent = pedidos.length
+        ? `Listo: ${pedidos.length} ${pedidos.length === 1 ? 'pedido leído' : 'pedidos leídos'}`
+        : `No se vieron pedidos en esta imagen${data.notas ? ` (${data.notas})` : ''}`;
+      stEl.className = 'upload-item-state ' + (pedidos.length ? 'ok' : 'err');
+    } catch (e) {
+      stEl.textContent = e.message;
+      stEl.className = 'upload-item-state err';
+    }
+  }
+
+  state.plan = null;
+  saveState();
+  $('count-entries').textContent = String(state.entries.length);
+  if (totalAdded > 0) {
+    goStep(3);
+  }
+});
+
+$('btn-load-demo').addEventListener('click', () => {
+  if (!state.origin) {
+    state.origin = { ...PRESETS.torcuato };
+  }
+  state.entries = DEMO_ENTRIES.map((e) => ({
+    ...e,
+    problemas: [...(e.problemas || [])],
+    id: uid(),
+    confirmada: false,
+    forced: null,
+  }));
+  state.plan = null;
+  state.delivered = {};
+  saveState();
+  goStep(3);
+});
+
+$('btn-manual-from-2').addEventListener('click', () => {
+  addBlankEntry();
+  goStep(3);
+});
+
+/* =========================== Paso 3: Revisar direcciones leídas =========================== */
+
+function addBlankEntry() {
+  state.entries.push({
+    id: uid(),
+    texto_original: '(Agregado a mano por el repartidor)',
+    calle: '',
+    altura: '',
+    localidad: '',
+    piso: '',
+    depto: '',
+    observaciones: '',
+    destinatario: '',
+    paquetes: 1,
+    problemas: [],
+    confirmada: true,
+    forced: null,
+  });
+  state.plan = null;
+  saveState();
+}
+
+function renderEntries() {
+  $('count-entries').textContent = String(state.entries.length);
+  const sum = $('review-summary');
+  const list = $('entries-list');
+
+  if (!state.entries.length) {
+    sum.textContent = 'Todavía no hay pedidos cargados. Subí capturas o agregá uno a mano.';
+    list.innerHTML = '';
+    $('btn-calculate').disabled = true;
+    return;
+  }
+
+  $('btn-calculate').disabled = false;
+  const withIssues = state.entries.filter((e) => e.problemas?.length && !e.confirmada).length;
+  sum.textContent =
+    withIssues > 0
+      ? `${state.entries.length} pedidos leídos · ${withIssues} con dudas de lectura (revisalos abajo; si no los corregís, irán a "Direcciones que no pude interpretar bien").`
+      : `${state.entries.length} pedidos listos para ubicar en el mapa.`;
+
+  list.innerHTML = state.entries
+    .map((e, idx) => {
+      const hasProb = e.problemas && e.problemas.length > 0;
+      return `
+      <article class="entry-card ${hasProb && !e.confirmada ? 'has-problem' : ''}" data-eid="${esc(e.id)}">
+        <div class="entry-top">
+          <span class="entry-num">Pedido ${idx + 1}</span>
+          <button type="button" class="text-btn btn-del-entry" data-eid="${esc(e.id)}">Quitar</button>
+        </div>
+        ${
+          e.texto_original
+            ? `<div class="raw-box"><strong>Leído de la captura:</strong> ${esc(e.texto_original)}</div>`
+            : ''
+        }
+        ${
+          hasProb
+            ? `<ul class="problem-list">${e.problemas.map((p) => `<li>⚠️ ${esc(p)}</li>`).join('')}</ul>`
+            : ''
+        }
+        <div class="entry-grid">
+          <div class="mini-field">
+            <label>Calle</label>
+            <input type="text" data-field="calle" value="${esc(e.calle || '')}" placeholder="Ej: Rivadavia" />
+          </div>
+          <div class="mini-field">
+            <label>Altura</label>
+            <input type="text" data-field="altura" value="${esc(e.altura || '')}" placeholder="Ej: 660" inputmode="numeric" />
+          </div>
+        </div>
+        <div class="entry-grid-3">
+          <div class="mini-field">
+            <label>Localidad / Barrio</label>
+            <input type="text" data-field="localidad" value="${esc(e.localidad || '')}" placeholder="Ej: Pilar, Don Torcuato" />
+          </div>
+          <div class="mini-field">
+            <label>Piso/Dpto</label>
+            <input type="text" data-field="depto_full" value="${esc([e.piso, e.depto].filter(Boolean).join(' '))}" placeholder="3 B" />
+          </div>
+          <div class="mini-field">
+            <label>Paquetes</label>
+            <input type="number" min="1" max="50" data-field="paquetes" value="${Number(e.paquetes) || 1}" inputmode="numeric" />
+          </div>
+        </div>
+        <div class="mini-field">
+          <label>Observaciones / Referencias</label>
+          <input type="text" data-field="observaciones" value="${esc(e.observaciones || '')}" placeholder="Timbre, portón, horario..." />
+        </div>
+        ${
+          hasProb
+            ? `<label class="confirm-problem-row">
+                <input type="checkbox" class="chk-confirm-entry" ${e.confirmada ? 'checked' : ''} />
+                <span>Ya revisé y corregí estos datos (incluir en el cálculo)</span>
+              </label>`
+            : ''
+        }
+      </article>`;
+    })
+    .join('');
+
+  list.querySelectorAll('.entry-card').forEach((card) => {
+    const entry = state.entries.find((x) => x.id === card.dataset.eid);
+    if (!entry) return;
+
+    card.querySelectorAll('input[data-field]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const f = inp.dataset.field;
+        if (f === 'paquetes') {
+          entry.paquetes = Math.max(1, parseInt(inp.value, 10) || 1);
+        } else if (f === 'depto_full') {
+          entry.piso = null;
+          entry.depto = inp.value.trim() || null;
+        } else {
+          entry[f] = inp.value.trim() || null;
+        }
+        // Si el repartidor edita calle/altura/localidad, limpiamos cualquier ubicación forzada anterior
+        // y si completó calle + altura + localidad, damos por revisadas las dudas de lectura.
+        if (['calle', 'altura', 'localidad'].includes(f)) {
+          entry.forced = null;
+          if (entry.calle && entry.altura && entry.localidad) {
+            entry.confirmada = true;
+            card.classList.remove('has-problem');
+            const chk = card.querySelector('.chk-confirm-entry');
+            if (chk) chk.checked = true;
+          }
+        }
+        state.plan = null;
+        saveState();
+      });
+    });
+
+    const chk = card.querySelector('.chk-confirm-entry');
+    if (chk) {
+      chk.addEventListener('change', () => {
+        entry.confirmada = chk.checked;
+        card.classList.toggle('has-problem', !chk.checked);
+        state.plan = null;
+        saveState();
+      });
+    }
+  });
+
+  list.querySelectorAll('.btn-del-entry').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.entries = state.entries.filter((x) => x.id !== btn.dataset.eid);
+      state.plan = null;
+      saveState();
+      renderEntries();
+    });
+  });
+}
+
+$('btn-add-entry').addEventListener('click', () => {
+  addBlankEntry();
+  renderEntries();
+});
+
+$('btn-more-screenshots').addEventListener('click', () => goStep(2));
+
+/* =========================== Cálculo de ruta =========================== */
+
+async function calculateRoute() {
+  if (!state.origin) {
+    showError('Falta elegir el punto de partida.');
+    return goStep(1);
+  }
+  if (!state.entries.length) {
+    showError('No hay pedidos cargados para ordenar.');
+    return goStep(2);
+  }
+
+  const btn = $('btn-calculate');
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Ubicando en el mapa y calculando rutas reales...';
+  showError(null);
+
+  try {
+    const res = await fetch('/api/calcular', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        origin: state.origin,
+        entries: state.entries,
+        settings: state.settings,
+      }),
+    });
+    const plan = await res.json();
+    if (!res.ok) throw new Error(plan.error || 'No pude calcular el recorrido.');
+    state.plan = plan;
+    saveState();
+    goStep(4);
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
+  }
+}
+
+$('btn-calculate').addEventListener('click', calculateRoute);
+$('btn-edit-entries').addEventListener('click', () => goStep(3));
+
+/* =========================== Paso 4: Resultado, Mapa y Dudosas =========================== */
+
+function renderPlan() {
+  const plan = state.plan;
+  if (!plan) return;
+
+  renderProgress(plan);
+  renderDoubtful(plan);
+  renderFarWarning(plan);
+  renderRouteList(plan);
+  renderMap(plan);
+}
+
+function renderProgress(plan) {
+  const card = $('delivery-progress-card');
+  const allStops = plan.grupos.flatMap((g) => g.paradas);
+  const doneCount = allStops.filter((s) => state.delivered[s.id]).length;
+  card.hidden = false;
+  $('progress-title').textContent = `${doneCount} de ${plan.totalParadas} paradas entregadas`;
+  const dudCount = plan.dudosas.length;
+  $('progress-sub').textContent =
+    `${plan.totalPaquetes} ${plan.totalPaquetes === 1 ? 'paquete' : 'paquetes'} en ruta` +
+    (dudCount ? ` · ⚠️ ${dudCount} sin ubicar` : ' · Todas las direcciones verificadas');
+  const pct = plan.totalParadas ? Math.round((doneCount / plan.totalParadas) * 100) : 0;
+  $('progress-bar-fill').style.width = `${pct}%`;
+}
+
+function renderFarWarning(plan) {
+  const box = $('far-warning');
+  if (!plan.avisoLejos) {
+    box.hidden = true;
+    return;
+  }
+  $('far-warning-text').textContent =
+    `Che, este grupo (${plan.avisoLejos.grupo}, a ${fmtKm(plan.avisoLejos.km)} km) queda lejos, empezá por acá porque conviene ir primero y volver acercándote.`;
+  box.hidden = false;
+}
+
+function renderDoubtful(plan) {
+  const sec = $('doubtful-section');
+  const list = $('doubtful-list');
+  if (!plan.dudosas || !plan.dudosas.length) {
+    sec.hidden = true;
+    list.innerHTML = '';
+    return;
+  }
+  sec.hidden = false;
+  list.innerHTML = plan.dudosas
+    .map((d) => {
+      const e = d.entry;
+      const candsHtml =
+        d.candidatos && d.candidatos.length
+          ? `<div class="doubtful-candidates">
+              <span class="doubtful-candidates-title">Lugares posibles encontrados en el mapa (tocá solo si estás seguro):</span>
+              ${d.candidatos
+                .map(
+                  (c, ci) =>
+                    `<button type="button" class="candidate-btn btn-pick-cand" data-eid="${esc(e.id)}" data-ci="${ci}">
+                      📍 Usar: ${esc(c.label)}
+                    </button>`,
+                )
+                .join('')}
+            </div>`
+          : '';
+
+      return `
+      <div class="doubtful-item" data-eid="${esc(e.id)}">
+        ${
+          e.texto_original
+            ? `<div class="raw-box"><strong>Lo que decía la captura:</strong> ${esc(e.texto_original)}</div>`
+            : ''
+        }
+        <ul class="doubtful-reasons">
+          ${d.motivos.map((m) => `<li>${esc(m)}</li>`).join('')}
+        </ul>
+        ${candsHtml}
+        <div class="entry-grid">
+          <div class="mini-field">
+            <label>Calle corregida</label>
+            <input type="text" class="d-calle" value="${esc(e.calle || '')}" placeholder="Calle" />
+          </div>
+          <div class="mini-field">
+            <label>Altura</label>
+            <input type="text" class="d-altura" value="${esc(e.altura || '')}" placeholder="Altura" inputmode="numeric" />
+          </div>
+        </div>
+        <div class="mini-field" style="margin-bottom: 10px;">
+          <label>Localidad</label>
+          <input type="text" class="d-localidad" value="${esc(e.localidad || '')}" placeholder="Ej: Don Torcuato, Pilar, Tigre..." />
+        </div>
+        <button type="button" class="btn btn-primary btn-block btn-regeocode" data-eid="${esc(e.id)}">
+          Corregir y volver a ubicar
+        </button>
+      </div>`;
+    })
+    .join('');
+
+  // Elegir un candidato sugerido explícitamente por el repartidor
+  list.querySelectorAll('.btn-pick-cand').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const dud = plan.dudosas.find((x) => x.entry.id === btn.dataset.eid);
+      const cand = dud?.candidatos?.[Number(btn.dataset.ci)];
+      const target = state.entries.find((x) => x.id === btn.dataset.eid);
+      if (!cand || !target) return;
+      target.forced = { lat: cand.lat, lng: cand.lng, label: cand.label };
+      target.confirmada = true;
+      saveState();
+      await calculateRoute();
+    });
+  });
+
+  // Corregir texto a mano y volver a geocodificar
+  list.querySelectorAll('.btn-regeocode').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const box = btn.closest('.doubtful-item');
+      const target = state.entries.find((x) => x.id === btn.dataset.eid);
+      if (!box || !target) return;
+      target.calle = box.querySelector('.d-calle').value.trim() || null;
+      target.altura = box.querySelector('.d-altura').value.trim() || null;
+      target.localidad = box.querySelector('.d-localidad').value.trim() || null;
+      target.forced = null;
+      target.confirmada = true;
+      saveState();
+      btn.disabled = true;
+      btn.textContent = 'Volviendo a ubicar...';
+      await calculateRoute();
+    });
+  });
+}
+
+function googleMapsNavUrl(stop) {
+  return `https://www.google.com/maps/dir/?api=1&destination=${stop.lat},${stop.lng}&travelmode=driving`;
+}
+
+function renderRouteList(plan) {
+  const container = $('route-container');
+  if (!plan.grupos.length) {
+    container.innerHTML = `
+      <div class="card">
+        <p class="step-desc" style="margin:0;">No quedó ninguna parada confirmada para ordenar. Revisá arriba las direcciones que no pude interpretar bien.</p>
+      </div>`;
+    return;
+  }
+
+  let html = `<div class="route-marker-banner start">🚀 Empezá por acá (lo más lejano a tu salida)</div>`;
+
+  for (const grupo of plan.grupos) {
+    const count = grupo.paradas.length;
+    const rangeTxt =
+      grupo.kmMax === grupo.kmMin
+        ? `${fmtKm(grupo.kmMax)} km`
+        : `${fmtKm(grupo.kmMax)} a ${fmtKm(grupo.kmMin)} km`;
+
+    html += `
+      <section class="zone-group">
+        <div class="zone-header">
+          <h3 class="zone-title">📍 Zona ${esc(grupo.nombre)}</h3>
+          <span class="zone-meta">${count} ${count === 1 ? 'parada' : 'paradas'} · ${rangeTxt}</span>
+        </div>
+    `;
+
+    for (const stop of grupo.paradas) {
+      const isDone = Boolean(state.delivered[stop.id]);
+      const mainPedido = stop.pedidos[0] || {};
+      const displayAddr =
+        mainPedido.calle && mainPedido.altura
+          ? `${mainPedido.calle} ${mainPedido.altura}`
+          : stop.direccion;
+
+      const multiPkg =
+        stop.paquetes > 1 || stop.pedidos.length > 1
+          ? `<div class="multi-pkg-badge">📦 ${stop.paquetes} paquetes en esta misma dirección (${stop.pedidos.length} ${stop.pedidos.length === 1 ? 'pedido' : 'pedidos'})</div>`
+          : '';
+
+      const extras = stop.pedidos
+        .map((p, idx) => {
+          const bits = [];
+          if (p.piso || p.depto) bits.push(`Piso/Dpto: ${[p.piso, p.depto].filter(Boolean).join(' ')}`);
+          if (p.destinatario) bits.push(`Recibe: ${p.destinatario}`);
+          if (p.observaciones) bits.push(`Obs: ${p.observaciones}`);
+          if (!bits.length) return '';
+          const prefix = stop.pedidos.length > 1 ? `<strong>Paquete ${idx + 1}:</strong> ` : '';
+          return `<div class="stop-extra-item">${prefix}${esc(bits.join(' · '))}</div>`;
+        })
+        .filter(Boolean)
+        .join('');
+
+      const raws = stop.pedidos
+        .map((p) => p.texto_original)
+        .filter(Boolean)
+        .map((t) => `<div>• ${esc(t)}</div>`)
+        .join('');
+
+      html += `
+        <article class="stop-card ${isDone ? 'delivered' : ''}" data-sid="${esc(stop.id)}">
+          <div class="stop-top">
+            <div class="stop-number">${stop.orden}</div>
+            <div class="stop-main">
+              <h4 class="stop-address">${esc(displayAddr)}</h4>
+              <div class="stop-sub">
+                <span>${esc(stop.localidad)}</span>
+                <span class="km-pill">${fmtKm(stop.km)} km desde salida</span>
+              </div>
+            </div>
+          </div>
+          ${multiPkg}
+          ${extras ? `<div class="stop-extras">${extras}</div>` : ''}
+          ${
+            raws
+              ? `<details class="stop-raw-toggle">
+                  <summary>Ver texto leído por la IA</summary>
+                  <div style="margin-top:4px;">${raws}</div>
+                </details>`
+              : ''
+          }
+          <div class="stop-actions">
+            <a class="btn btn-nav" href="${googleMapsNavUrl(stop)}" target="_blank" rel="noopener">
+              🗺️ Abrir en Maps
+            </a>
+            <button type="button" class="btn btn-deliver ${isDone ? 'is-done' : ''}" data-toggle-sid="${esc(stop.id)}">
+              ${isDone ? '✓ Entregada' : 'Marcar entregada'}
+            </button>
+          </div>
+        </article>
+      `;
+    }
+
+    html += `</section>`;
+  }
+
+  html += `<div class="route-marker-banner end">🏁 Terminás acá (lo más cercano a tu punto de partida)</div>`;
+  container.innerHTML = html;
+
+  container.querySelectorAll('[data-toggle-sid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sid = btn.dataset.toggleSid;
+      if (state.delivered[sid]) delete state.delivered[sid];
+      else state.delivered[sid] = true;
+      saveState();
+      renderPlan();
+    });
+  });
+}
+
+/* =========================== Mapa interactivo (Leaflet) =========================== */
+
+function ensureMap() {
+  if (mapInstance || typeof window.L === 'undefined') return;
+  mapInstance = window.L.map('map', { zoomControl: true });
+  window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap',
+  }).addTo(mapInstance);
+  markersLayer = window.L.layerGroup().addTo(mapInstance);
+}
+
+function renderMap(plan) {
+  ensureMap();
+  if (!mapInstance || !markersLayer) return;
+  markersLayer.clearLayers();
+
+  const bounds = [];
+
+  // Pin del punto de partida
+  const originIcon = window.L.divIcon({
+    className: '',
+    html: `<div class="map-pin origin" title="Punto de partida">🏠</div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+  });
+  window.L.marker([plan.origin.lat, plan.origin.lng], { icon: originIcon })
+    .bindPopup(`<strong>Punto de partida</strong><br>${esc(plan.origin.label)}`)
+    .addTo(markersLayer);
+  bounds.push([plan.origin.lat, plan.origin.lng]);
+
+  // Pines numerados de cada parada
+  const linePts = [];
+  for (const g of plan.grupos) {
+    for (const s of g.paradas) {
+      const done = Boolean(state.delivered[s.id]);
+      const icon = window.L.divIcon({
+        className: '',
+        html: `<div class="map-pin ${done ? 'done' : ''}">${s.orden}</div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+      });
+      const main = s.pedidos[0] || {};
+      const title = main.calle && main.altura ? `${main.calle} ${main.altura}` : s.direccion;
+      window.L.marker([s.lat, s.lng], { icon })
+        .bindPopup(
+          `<strong>#${s.orden} · ${esc(title)}</strong><br>${esc(s.localidad)} (${fmtKm(s.km)} km)<br>` +
+            `<a href="${googleMapsNavUrl(s)}" target="_blank" rel="noopener">Navegar en Google Maps</a>`,
+        )
+        .addTo(markersLayer);
+      bounds.push([s.lat, s.lng]);
+      linePts.push([s.lat, s.lng]);
+    }
+  }
+  if (linePts.length) {
+    linePts.push([plan.origin.lat, plan.origin.lng]);
+    window.L.polyline(linePts, { color: '#2D3277', weight: 3, opacity: 0.55, dashArray: '6 6' }).addTo(markersLayer);
+  }
+
+  if (bounds.length === 1) {
+    mapInstance.setView(bounds[0], 14);
+  } else if (bounds.length > 1) {
+    mapInstance.fitBounds(bounds, { padding: [26, 26] });
+  }
+}
+
+$('btn-fit-map').addEventListener('click', () => {
+  if (state.plan) renderMap(state.plan);
+});
+
+/* =========================== Arranque =========================== */
+
+initServerStatus();
+goStep(currentStep);

@@ -11,5 +11,8 @@
     "start": "node server.js",
     "test": "node --test test/",
     "prueba10": "node scripts/prueba-10-direcciones.js"
+  },
+  "dependencies": {
+    "tesseract.js": "^7.0.0"
   }
 }

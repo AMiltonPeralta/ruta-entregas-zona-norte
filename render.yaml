@@ -3,14 +3,8 @@ services:
     name: ruta-entregas-zona-norte
     runtime: node
     plan: free
-    buildCommand: echo "Sin dependencias externas"
-    startCommand: node server.js
+    buildCommand: npm install
+    startCommand: npm start
     envVars:
       - key: NODE_VERSION
         value: 22.14.0
-      - key: GEMINI_MODEL
-        value: gemini-flash-latest
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: GOOGLE_MAPS_API_KEY
-        sync: false

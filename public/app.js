@@ -314,10 +314,10 @@ async function initServerStatus() {
     serverStatus = await res.json();
     const strip = $('provider-strip');
     const tags = [];
-    if (serverStatus.ia) {
-      tags.push(`<span class="provider-tag">IA visión: lista</span>`);
+    if (serverStatus.modoLectura === 'gemini') {
+      tags.push(`<span class="provider-tag">Lectura: IA Gemini</span>`);
     } else {
-      tags.push(`<span class="provider-tag warn">Falta GEMINI_API_KEY en .env para leer capturas con IA</span>`);
+      tags.push(`<span class="provider-tag">Lectura: OCR español integrado</span>`);
     }
     tags.push(
       `<span class="provider-tag">Mapa: ${serverStatus.mapa === 'google' ? 'Google Maps' : 'Georef + OpenStreetMap'}</span>`,
@@ -490,9 +490,9 @@ function fileToCompressedDataUrl(file) {
       const img = new Image();
       img.onerror = () => resolve(reader.result);
       img.onload = () => {
-        const maxSide = 1800;
+        const maxSide = 2200;
         let { width, height } = img;
-        if (width <= maxSide && height <= maxSide && file.size < 1_800_000) {
+        if (width <= maxSide && height <= maxSide && file.size < 2_500_000) {
           return resolve(reader.result);
         }
         const scale = Math.min(maxSide / width, maxSide / height, 1);
@@ -503,7 +503,7 @@ function fileToCompressedDataUrl(file) {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.88));
+        resolve(canvas.toDataURL('image/jpeg', 0.94));
       };
       img.src = reader.result;
     };

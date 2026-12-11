@@ -13,7 +13,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(ROOT, '.env'));
 
 const { DEFAULTS } = await import('./lib/config.js');
-const { extractFromImage, visionAvailable } = await import('./lib/extract.js');
+const { extractFromImage, visionAvailable, visionProvider } = await import('./lib/extract.js');
 const { searchPlace, geoProvider } = await import('./lib/geocode.js');
 const { routingProvider } = await import('./lib/routing.js');
 const { makePlan } = await import('./lib/plan.js');
@@ -72,7 +72,8 @@ async function api(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/estado') {
     return send(res, 200, {
       ia: visionAvailable(),
-      modelo: process.env.GEMINI_MODEL || 'gemini-flash-latest',
+      modoLectura: visionProvider(),
+      modelo: visionProvider() === 'gemini' ? (process.env.GEMINI_MODEL || 'gemini-flash-latest') : 'tesseract-spa',
       mapa: geoProvider(),
       rutas: routingProvider(),
       defaults: { groupKm: DEFAULTS.groupKm, farKm: DEFAULTS.farKm },
@@ -133,6 +134,6 @@ const server = http.createServer(async (req, res) => {
 const PORT = Number(process.env.PORT) || 3000;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  App de ruta de entregas lista en http://localhost:${PORT}`);
-  console.log(`  IA de lectura: ${visionAvailable() ? 'Gemini (' + (process.env.GEMINI_MODEL || 'gemini-flash-latest') + ')' : 'NO CONFIGURADA (falta GEMINI_API_KEY)'}`);
-  console.log(`  Mapa: ${geoProvider() === 'google' ? 'Google Geocoding' : 'georef (gratis, menos preciso)'} | Rutas: ${routingProvider() === 'google' ? 'Google Routes' : 'OSRM (gratis)'}\n`);
+  console.log(`  Lectura de capturas: ${visionProvider() === 'gemini' ? 'Gemini (' + (process.env.GEMINI_MODEL || 'gemini-flash-latest') + ')' : 'OCR español integrado (sin API key)'}`);
+  console.log(`  Mapa: ${geoProvider() === 'google' ? 'Google Geocoding' : 'Georef + OpenStreetMap (sin API key)'} | Rutas: ${routingProvider() === 'google' ? 'Google Routes' : 'OSRM (sin API key)'}\n`);
 });

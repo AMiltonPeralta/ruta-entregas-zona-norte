@@ -14,7 +14,7 @@ loadEnv(path.join(ROOT, '.env'));
 
 const { DEFAULTS } = await import('./lib/config.js');
 const { extractFromImage, visionAvailable, visionProvider } = await import('./lib/extract.js');
-const { searchPlace, geoProvider } = await import('./lib/geocode.js');
+const { searchPlace, geoProvider, resolveGoogleMapsLink } = await import('./lib/geocode.js');
 const { routingProvider } = await import('./lib/routing.js');
 const { makePlan } = await import('./lib/plan.js');
 
@@ -85,12 +85,20 @@ async function api(req, res, url) {
     const body = await readJson(req, 15 * 1024 * 1024);
     const m = String(body.image || '').match(/^data:(image\/(?:png|jpeg|webp|heic|heif));base64,(.+)$/);
     if (!m) return send(res, 400, { error: 'La captura no es una imagen válida (PNG, JPG o WEBP).' });
-    const out = await extractFromImage({ mimeType: m[1], base64: m[2] });
+    const out = await extractFromImage({
+      mimeType: m[1],
+      base64: m[2],
+      zonaHint: body.zonaHint ? String(body.zonaHint).trim() : null,
+    });
     return send(res, 200, out);
   }
   if (url.pathname === '/api/buscar-lugar') {
     const body = await readJson(req, 64 * 1024);
     return send(res, 200, { candidatos: await searchPlace(body.texto) });
+  }
+  if (url.pathname === '/api/resolver-link-maps') {
+    const body = await readJson(req, 64 * 1024);
+    return send(res, 200, { ubicacion: await resolveGoogleMapsLink(body.input) });
   }
   if (url.pathname === '/api/calcular') {
     const body = await readJson(req, 2 * 1024 * 1024);

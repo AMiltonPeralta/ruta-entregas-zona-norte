@@ -3,6 +3,29 @@
 
 const STORAGE_KEY = 'ruta_entregas_zn_v1';
 
+const ZONE_LABELS = {
+  auto: 'Automática (según las capturas)',
+  torcuato_tigre: 'Don Torcuato / Tigre / Pacheco',
+  malvinas: 'Grand Bourg / Polvorines / Tortuguitas',
+  pilar: 'Pilar / Del Viso / Derqui / Villa Rosa',
+  escobar: 'Escobar / Garín / Maschwitz',
+  san_miguel: 'San Miguel / Bella Vista / José C. Paz',
+  san_isidro: 'San Isidro / Martínez / Vicente López',
+  san_martin: 'San Martín / Villa Ballester',
+  moreno: 'Moreno / Paso del Rey',
+};
+
+const ZONE_DEFAULT_LOCALIDAD = {
+  torcuato_tigre: 'Don Torcuato',
+  malvinas: 'Grand Bourg',
+  pilar: 'Pilar',
+  escobar: 'Belén de Escobar',
+  san_miguel: 'San Miguel',
+  san_isidro: 'San Isidro',
+  san_martin: 'General San Martín',
+  moreno: 'Moreno',
+};
+
 const PRESETS = {
   torcuato: {
     lat: -34.4981,
@@ -203,6 +226,7 @@ function defaultState() {
     entries: [],
     plan: null,
     delivered: {},
+    workingZone: 'auto',
     settings: { groupKm: 2.5, farKm: 15 },
   };
 }
@@ -320,7 +344,7 @@ async function initServerStatus() {
       tags.push(`<span class="provider-tag">Lectura: OCR español integrado</span>`);
     }
     tags.push(
-      `<span class="provider-tag">Mapa: ${serverStatus.mapa === 'google' ? 'Google Maps' : 'Georef + OpenStreetMap'}</span>`,
+      `<span class="provider-tag">Mapa: ${serverStatus.mapa === 'google' ? 'Google Maps' : 'ArcGIS + Georef + OSM'}</span>`,
     );
     tags.push(
       `<span class="provider-tag">Rutas: ${serverStatus.rutas === 'google' ? 'Google Routes' : 'OSRM manejo real'}</span>`,
@@ -334,6 +358,47 @@ async function initServerStatus() {
 
 $('inp-group-km').value = state.settings.groupKm;
 $('inp-far-km').value = state.settings.farKm;
+$('select-working-zone').value = state.workingZone || 'auto';
+
+$('select-working-zone').addEventListener('change', () => {
+  state.workingZone = $('select-working-zone').value || 'auto';
+  state.plan = null;
+  applyWorkingZoneToEntries();
+  saveState();
+  if (currentStep === 3) renderEntries();
+});
+
+function dominantLocalityFromEntries(entries) {
+  const counts = new Map();
+  for (const e of entries) {
+    const loc = String(e.localidad || '').trim();
+    if (!loc || e.localidad_inferida) continue;
+    const key = loc.toLowerCase();
+    const cur = counts.get(key) || { name: loc, count: 0 };
+    cur.count += 1;
+    counts.set(key, cur);
+  }
+  const sorted = [...counts.values()].sort((a, b) => b.count - a.count);
+  return sorted[0]?.name || null;
+}
+
+function applyWorkingZoneToEntries() {
+  const manualLoc = state.workingZone && state.workingZone !== 'auto' ? ZONE_DEFAULT_LOCALIDAD[state.workingZone] : null;
+  const fallbackLoc = manualLoc || dominantLocalityFromEntries(state.entries);
+  if (!fallbackLoc) return;
+  for (const e of state.entries) {
+    if (!e.localidad || e.localidad_inferida) {
+      e.localidad = fallbackLoc;
+      e.localidad_inferida = true;
+      e.problemas = (e.problemas || []).filter(
+        (p) => !p.includes('identificar la localidad') && !p.includes('Falta la localidad'),
+      );
+      if (e.calle && e.altura && e.localidad && e.problemas.length === 0) {
+        e.confirmada = true;
+      }
+    }
+  }
+}
 
 $('btn-settings').addEventListener('click', () => {
   const panel = $('settings-panel');
@@ -363,6 +428,7 @@ $('btn-reset-all').addEventListener('click', () => {
   if (!confirm('¿Seguro que querés borrar todos los pedidos y empezar un reparto nuevo?')) return;
   const keepSettings = state.settings;
   state = { ...defaultState(), settings: keepSettings };
+  $('select-working-zone').value = 'auto';
   saveState();
   $('upload-queue').innerHTML = '';
   $('upload-queue').hidden = true;
@@ -537,16 +603,18 @@ $('inp-screenshots').addEventListener('change', async (ev) => {
 
     try {
       const dataUrl = await fileToCompressedDataUrl(file);
+      const zonaHint = state.workingZone && state.workingZone !== 'auto' ? ZONE_DEFAULT_LOCALIDAD[state.workingZone] : null;
       const res = await fetch('/api/leer-captura', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: dataUrl }),
+        body: JSON.stringify({ image: dataUrl, zonaHint }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al leer la captura.');
       const pedidos = data.pedidos || [];
       for (const p of pedidos) {
-        state.entries.push({ ...p, id: uid(), confirmada: false, forced: null });
+        const cleanAuto = p.calle && p.altura && p.localidad && (!p.problemas || p.problemas.length === 0);
+        state.entries.push({ ...p, id: uid(), confirmada: Boolean(cleanAuto), forced: null });
         totalAdded++;
       }
       stEl.textContent = pedidos.length
@@ -559,6 +627,7 @@ $('inp-screenshots').addEventListener('change', async (ev) => {
     }
   }
 
+  applyWorkingZoneToEntries();
   state.plan = null;
   saveState();
   $('count-entries').textContent = String(state.entries.length);
@@ -623,6 +692,22 @@ function renderEntries() {
     return;
   }
 
+  const zoneBar = $('zone-banner-step3');
+  const domLoc = dominantLocalityFromEntries(state.entries);
+  const activeZoneLabel =
+    state.workingZone && state.workingZone !== 'auto'
+      ? ZONE_LABELS[state.workingZone]
+      : domLoc
+        ? `${domLoc} y alrededores (detectada)`
+        : null;
+  if (activeZoneLabel && state.entries.length) {
+    zoneBar.innerHTML = `<span>🎯 Zona de trabajo: <strong>${esc(activeZoneLabel)}</strong></span><button type="button" class="text-btn" id="btn-change-zone-3">Cambiar</button>`;
+    zoneBar.hidden = false;
+    $('btn-change-zone-3').addEventListener('click', () => goStep(2));
+  } else {
+    zoneBar.hidden = true;
+  }
+
   $('btn-calculate').disabled = false;
   const withIssues = state.entries.filter((e) => e.problemas?.length && !e.confirmada).length;
   sum.textContent =
@@ -637,6 +722,7 @@ function renderEntries() {
       <article class="entry-card ${hasProb && !e.confirmada ? 'has-problem' : ''}" data-eid="${esc(e.id)}">
         <div class="entry-top">
           <span class="entry-num">Pedido ${idx + 1}</span>
+          ${e.localidad_inferida ? `<span class="zone-pill-tag">localidad por zona</span>` : ''}
           <button type="button" class="text-btn btn-del-entry" data-eid="${esc(e.id)}">Quitar</button>
         </div>
         ${
@@ -708,6 +794,7 @@ function renderEntries() {
         // y si completó calle + altura + localidad, damos por revisadas las dudas de lectura.
         if (['calle', 'altura', 'localidad'].includes(f)) {
           entry.forced = null;
+          if (f === 'localidad') entry.localidad_inferida = false;
           if (entry.calle && entry.altura && entry.localidad) {
             entry.confirmada = true;
             card.classList.remove('has-problem');
@@ -774,6 +861,7 @@ async function calculateRoute() {
         origin: state.origin,
         entries: state.entries,
         settings: state.settings,
+        workingZone: state.workingZone || 'auto',
       }),
     });
     const plan = await res.json();
@@ -791,6 +879,17 @@ async function calculateRoute() {
 
 $('btn-calculate').addEventListener('click', calculateRoute);
 $('btn-edit-entries').addEventListener('click', () => goStep(3));
+$('btn-recalc-all').addEventListener('click', async () => {
+  const btn = $('btn-recalc-all');
+  btn.disabled = true;
+  btn.textContent = 'Recalculando...';
+  try {
+    await calculateRoute();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔄 Recalcular';
+  }
+});
 
 /* =========================== Paso 4: Resultado, Mapa y Dudosas =========================== */
 
@@ -801,8 +900,20 @@ function renderPlan() {
   renderProgress(plan);
   renderDoubtful(plan);
   renderFarWarning(plan);
+  renderZoneBanner4(plan);
   renderRouteList(plan);
   renderMap(plan);
+}
+
+function renderZoneBanner4(plan) {
+  const box = $('zone-banner-step4');
+  if (!plan.zonaDetectada?.nombre) {
+    box.hidden = true;
+    return;
+  }
+  const tag = plan.zonaDetectada.manual ? 'zona elegida' : 'detectada automáticamente';
+  box.innerHTML = `<span>🎯 Zona de reparto: <strong>${esc(plan.zonaDetectada.nombre)}</strong></span><span class="zone-pill-tag">${tag}</span>`;
+  box.hidden = false;
 }
 
 function renderProgress(plan) {
@@ -885,6 +996,22 @@ function renderDoubtful(plan) {
         <button type="button" class="btn btn-primary btn-block btn-regeocode" data-eid="${esc(e.id)}">
           Corregir y volver a ubicar
         </button>
+        <div class="gmaps-helper-box">
+          <a
+            class="btn btn-outline btn-sm btn-block"
+            href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([e.calle, e.altura, e.observaciones, e.localidad, 'Provincia de Buenos Aires, Argentina'].filter(Boolean).join(', '))}"
+            target="_blank"
+            rel="noopener"
+          >
+            🔎 Buscar esta dirección en Google Maps
+          </a>
+          <div class="gmaps-paste-row">
+            <input type="text" class="d-gmaps-link" placeholder="Pegá acá el link o coordenadas de Google Maps" />
+            <button type="button" class="btn btn-secondary btn-sm btn-apply-gmaps" data-eid="${esc(e.id)}">
+              Usar link
+            </button>
+          </div>
+        </div>
       </div>`;
     })
     .join('');
@@ -918,6 +1045,41 @@ function renderDoubtful(plan) {
       btn.disabled = true;
       btn.textContent = 'Volviendo a ubicar...';
       await calculateRoute();
+    });
+  });
+
+  // Pegar link corto o coordenadas directamente desde Google Maps
+  list.querySelectorAll('.btn-apply-gmaps').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const box = btn.closest('.doubtful-item');
+      const target = state.entries.find((x) => x.id === btn.dataset.eid);
+      const inp = box?.querySelector('.d-gmaps-link');
+      const val = inp?.value.trim();
+      if (!val || !target) return;
+      btn.disabled = true;
+      btn.textContent = 'Leyendo...';
+      showError(null);
+      try {
+        const res = await fetch('/api/resolver-link-maps', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ input: val }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'No pude leer ese link de Google Maps.');
+        target.forced = {
+          lat: data.ubicacion.lat,
+          lng: data.ubicacion.lng,
+          label: data.ubicacion.label,
+        };
+        target.confirmada = true;
+        saveState();
+        await calculateRoute();
+      } catch (err) {
+        showError(err.message);
+        btn.disabled = false;
+        btn.textContent = 'Usar link';
+      }
     });
   });
 }
@@ -994,6 +1156,7 @@ function renderRouteList(plan) {
               <div class="stop-sub">
                 <span>${esc(stop.localidad)}</span>
                 <span class="km-pill">${fmtKm(stop.km)} km desde salida</span>
+                ${stop.ubicadaPorZona ? `<span class="zone-pill-tag">ubicada por zona</span>` : ''}
               </div>
             </div>
           </div>

@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { settingsFrom } from '../lib/config.js';
 import { buildStops, clusterStops, orderPlan } from '../lib/planner.js';
 import { validateExtracted, missingFieldProblems } from '../lib/extract.js';
-import { evaluateGoogle, evaluateGeoref } from '../lib/geocode.js';
+import { evaluateGoogle, evaluateGeoref, evaluateArcgis, pickCandidateByZone, cleanStreetForSearch } from '../lib/geocode.js';
 import { streetMatches } from '../lib/text.js';
-import { localityCheck, partidosFor } from '../lib/localidades.js';
+import { localityCheck, partidosFor, findLocalityInText, inferWorkingZone } from '../lib/localidades.js';
+import { parseOcrLines } from '../lib/ocr-free.js';
 
 const S = settingsFrom({});
 
@@ -160,4 +161,121 @@ test('georef: tres "Belgrano 500" en Pilar es ambiguo', () => {
   assert.equal(r.ok, false);
   assert.ok(r.motivos[0].includes('ambigua'));
   assert.equal(r.candidatos.length, 3);
+});
+
+test('OCR Envíos Extra: nunca toma "Entrega 1 unidad | ETIQUETA" como calle y conserva paquetes y paradas', () => {
+  const pedidos = parseOcrLines([
+    '1 Av. Rivadavia 660',
+    'Pilar',
+    'Entrega 1 unidad | ETIQUETA',
+    '2 Sarmiento 1200',
+    'Entrega 2 unidades | ETIQUETA',
+    '3 25 de Mayo 800, CP 1625',
+    'Entrega 1 unidad | ETIQUETA',
+  ]);
+  assert.equal(pedidos.length, 3);
+  assert.equal(pedidos[0].calle, 'Av. Rivadavia');
+  assert.equal(pedidos[0].altura, '660');
+  assert.equal(pedidos[0].localidad, 'Pilar');
+  assert.equal(pedidos[0].paquetes, 1);
+
+  // El pedido 2 omitía localidad explícita -> la infiere de la zona dominante de la captura
+  assert.equal(pedidos[1].calle, 'Sarmiento');
+  assert.equal(pedidos[1].altura, '1200');
+  assert.equal(pedidos[1].paquetes, 2);
+  assert.ok(pedidos[1].localidad);
+  assert.equal(pedidos[1].localidad_inferida, true);
+  assert.deepEqual(pedidos[1].dudas, []);
+
+  // El pedido 3 usa código postal 1625 -> Belén de Escobar y conserva "25 de Mayo" sin cortar el "25"
+  assert.equal(pedidos[2].calle, '25 de Mayo');
+  assert.equal(pedidos[2].altura, '800');
+  assert.equal(pedidos[2].localidad, 'Belén de Escobar');
+  assert.equal(pedidos[2].paquetes, 1);
+
+  assert.ok(!pedidos.some((p) => /entrega|etiqueta|unidad/i.test(p.calle)));
+});
+
+test('inteligencia de zona: detecta zona dominante, lee códigos postales y desambigua por cercanía', () => {
+  assert.equal(findLocalityInText('Av. Belgrano 1000, B1619 Garín'), 'Garín');
+  assert.equal(findLocalityInText('Mitre 500, CP 1611'), 'Don Torcuato');
+
+  const zona = inferWorkingZone([
+    { localidad: 'Grand Bourg' },
+    { localidad: 'Los Polvorines' },
+    { localidad: 'Grand Bourg' },
+  ]);
+  assert.equal(zona.localidadPrincipal, 'Grand Bourg');
+  assert.ok(zona.partidos.includes('Malvinas Argentinas'));
+
+  // Desambiguación por radio de zona de trabajo (<= 7 km vs > 9 km)
+  const center = { lat: -34.487, lng: -58.725 }; // Grand Bourg
+  const picked = pickCandidateByZone(
+    [
+      { lat: -34.492, lng: -58.720, label: 'Cerca en Grand Bourg' },
+      { lat: -34.630, lng: -58.790, label: 'Lejos en Moreno' },
+    ],
+    center,
+    7,
+    9,
+  );
+  assert.equal(picked?.label, 'Cerca en Grand Bourg');
+
+  // Si ambos candidatos están cerca del centro (< 9 km), NO adivina
+  const ambiguous = pickCandidateByZone(
+    [
+      { lat: -34.487, lng: -58.725, label: 'Opción A' },
+      { lat: -34.470, lng: -58.710, label: 'Opción B' },
+    ],
+    center,
+    7,
+    9,
+  );
+  assert.equal(ambiguous, null);
+});
+
+test('casos reales de Pilar: Ohiggins, Cortéz, Pasteur, Ruta Provincial 25 SN y validador ArcGIS', () => {
+  assert.ok(streetMatches('Ohiggins', 'O Higgins Gral'));
+  assert.ok(streetMatches("O'Higgins", 'Calle General O Higgins'));
+  assert.ok(streetMatches('Cortéz', 'Calle Hernan Cortez'));
+  assert.ok(streetMatches('Calle Doctor Luis Pasteur', 'Calle Pasteur'));
+  assert.ok(streetMatches('Calle Cristobal Colon', 'COLON'));
+  assert.ok(!streetMatches('Corbeta Cefiro', 'Fragata Cefiro'));
+
+  assert.equal(cleanStreetForSearch('cortéz pilar', 'Pilar'), 'cortéz');
+  assert.equal(cleanStreetForSearch('E Calle Cañonera Tortuga', 'Pilar'), 'Calle Cañonera Tortuga');
+
+  const parsedRuta = parseOcrLines(['Calle Ruta Provincial 25 SN -', 'Barrio Boca Ratón SN', 'Pilar']);
+  assert.equal(parsedRuta.length, 1);
+  assert.equal(parsedRuta[0].calle, 'Ruta Provincial 25');
+  assert.equal(parsedRuta[0].altura, null);
+
+  // ArcGIS: rechaza resultados tipo Locality (cuando la calle no existe, ej: "la Carmencita 221")
+  const fakeLoc = evaluateArcgis(
+    { calle: 'la Carmencita', altura: '221', localidad: 'Pilar' },
+    [{ score: 85, location: { x: -58.907, y: -34.469 }, attributes: { Addr_type: 'Locality', Match_addr: 'Pilar', City: 'Pilar', Subregion: 'Pilar', Region: 'Provincia de Buenos Aires' } }],
+    S,
+  );
+  assert.equal(fakeLoc.ok, false);
+
+  // ArcGIS: acepta StreetAddress exacto en Zona Norte
+  const okArc = evaluateArcgis(
+    { calle: 'Ohiggins', altura: '1734', localidad: 'Pilar' },
+    [{
+      score: 98.97,
+      location: { x: -58.91598, y: -34.47812 },
+      attributes: {
+        Addr_type: 'StreetAddress',
+        AddNum: '1734',
+        StPreType: 'Calle',
+        StName: "General O'Higgins",
+        City: 'Pilar',
+        Subregion: 'Pilar',
+        Region: 'Provincia de Buenos Aires',
+        Match_addr: "Calle General O'Higgins 1734, Pilar",
+      },
+    }],
+    S,
+  );
+  assert.equal(okArc.ok, true);
 });

@@ -121,7 +121,23 @@
     <section id="step-2" class="step-section" hidden>
       <div class="card">
         <h2 class="step-title">Ahora subí todas las capturas de tus pedidos</h2>
-        <p class="step-desc">Podés elegir varias imágenes a la vez. La IA va a leer calle, altura, localidad y observaciones sin inventar ningún dato.</p>
+        <p class="step-desc">Podés elegir varias imágenes a la vez. La app lee calle, altura, localidad y observaciones sin inventar ningún dato.</p>
+
+        <div class="zone-selector-box">
+          <label for="select-working-zone" class="field-label">Zona de reparto de hoy</label>
+          <select id="select-working-zone" class="zone-select">
+            <option value="auto">Automática (detectar zona según las capturas)</option>
+            <option value="torcuato_tigre">Don Torcuato / Tigre / Pacheco</option>
+            <option value="malvinas">Grand Bourg / Polvorines / Tortuguitas</option>
+            <option value="pilar">Pilar / Del Viso / Derqui / Villa Rosa</option>
+            <option value="escobar">Escobar / Garín / Maschwitz</option>
+            <option value="san_miguel">San Miguel / Bella Vista / J. C. Paz</option>
+            <option value="san_isidro">San Isidro / Martínez / V. López</option>
+            <option value="san_martin">San Martín / Ballester</option>
+            <option value="moreno">Moreno / Paso del Rey</option>
+          </select>
+          <span class="field-hint">Si sabés en qué zona te tocó laburar hoy, elegila acá para que resuelva calles repetidas automáticamente.</span>
+        </div>
 
         <label for="inp-screenshots" class="upload-box" id="upload-dropzone">
           <input type="file" id="inp-screenshots" accept="image/*" multiple hidden />
@@ -155,6 +171,7 @@
           </div>
         </div>
 
+        <div id="zone-banner-step3" class="zone-badge-bar" hidden></div>
         <div id="review-summary" class="review-summary"></div>
         <div id="entries-list" class="entries-list"></div>
 
@@ -184,7 +201,10 @@
             <strong id="progress-title">0 de 0 paradas entregadas</strong>
             <p id="progress-sub" class="progress-sub"></p>
           </div>
-          <button type="button" id="btn-edit-entries" class="btn btn-outline btn-sm">Editar lista</button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="btn-recalc-all" class="btn btn-secondary btn-sm">🔄 Recalcular</button>
+            <button type="button" id="btn-edit-entries" class="btn btn-outline btn-sm">Editar lista</button>
+          </div>
         </div>
         <div class="progress-bar-track">
           <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -208,6 +228,8 @@
         <span class="far-icon" aria-hidden="true">🛣️</span>
         <p id="far-warning-text"></p>
       </div>
+
+      <div id="zone-banner-step4" class="zone-badge-bar" hidden></div>
 
       <!-- MAPA -->
       <div class="card map-card">

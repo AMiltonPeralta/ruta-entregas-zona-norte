@@ -297,3 +297,24 @@ test('ruta guiada GPS: soporta maniobras en español, mismo punto sin crashear y
   assert.ok(fb.distanciaKm > 20);
   assert.ok(Array.isArray(decodePolyline6('')));
 });
+
+test('OCR Envíos Extra: limpia cuadritos mal leídos como "[e]" o "Le)" con altura en línea siguiente', () => {
+  const p = parseOcrLines([
+    '12:00hs a 16:30hs',
+    '[e] Calle El Callao',
+    '1540',
+    'Tortuguitas',
+    'Entrega 2 unidades | ETIQUETA',
+    'Le) Las Araucarias',
+    '1450',
+    'Tortuguitas',
+    'Entrega 2 unidades | ETIQUETA',
+  ]);
+  assert.equal(p.length, 2);
+  assert.equal(p[0].calle, 'Calle El Callao');
+  assert.equal(p[0].altura, '1540');
+  assert.equal(p[0].paquetes, 2);
+  assert.equal(p[1].calle, 'Las Araucarias');
+  assert.equal(p[1].altura, '1450');
+  assert.equal(p[1].paquetes, 2);
+});

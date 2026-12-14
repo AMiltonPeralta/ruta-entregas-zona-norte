@@ -75,6 +75,7 @@ async function api(req, res, url) {
       modoLectura: visionProvider(),
       modelo: visionProvider() === 'gemini' ? (process.env.GEMINI_MODEL || 'gemini-flash-latest') : 'tesseract-spa',
       mapa: geoProvider(),
+      mapsJsKey: process.env.GOOGLE_MAPS_API_KEY || null,
       rutas: routingProvider(),
       defaults: { groupKm: DEFAULTS.groupKm, farKm: DEFAULTS.farKm },
     });
@@ -99,6 +100,24 @@ async function api(req, res, url) {
   if (url.pathname === '/api/resolver-link-maps') {
     const body = await readJson(req, 64 * 1024);
     return send(res, 200, { ubicacion: await resolveGoogleMapsLink(body.input) });
+  }
+  if (url.pathname === '/api/guardar-clave-maps') {
+    if (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']) {
+      return send(res, 403, { error: 'Por seguridad, la clave solo se puede guardar entrando desde http://localhost:3050 en tu PC.' });
+    }
+    const body = await readJson(req, 16 * 1024);
+    const key = String(body.key || '').trim();
+    const envPath = path.join(ROOT, '.env');
+    let lines = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : [];
+    lines = lines.filter((l) => !/^\s*GOOGLE_MAPS_API_KEY\s*=/.test(l));
+    if (key) {
+      lines.push(`GOOGLE_MAPS_API_KEY=${key}`);
+      process.env.GOOGLE_MAPS_API_KEY = key;
+    } else {
+      delete process.env.GOOGLE_MAPS_API_KEY;
+    }
+    fs.writeFileSync(envPath, lines.filter((l, i, a) => l !== '' || i < a.length - 1).join('\n') + '\n', 'utf8');
+    return send(res, 200, { ok: true, mapa: geoProvider(), rutas: routingProvider(), mapsJsKey: process.env.GOOGLE_MAPS_API_KEY || null });
   }
   if (url.pathname === '/api/calcular') {
     const body = await readJson(req, 2 * 1024 * 1024);

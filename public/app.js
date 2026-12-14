@@ -1,3 +1,4 @@
+// Source: Google Maps Platform Code Assist
 // App cliente para repartidores de Envíos Extra (Zona Norte GBA).
 // Sin frameworks pesados: rápida en 4G y guarda el estado en el celular.
 
@@ -344,11 +345,16 @@ async function initServerStatus() {
       tags.push(`<span class="provider-tag">Lectura: OCR español integrado</span>`);
     }
     tags.push(
-      `<span class="provider-tag">Mapa: ${serverStatus.mapa === 'google' ? 'Google Maps' : 'ArcGIS + Georef + OSM'}</span>`,
+      `<span class="provider-tag">Mapa: ${serverStatus.mapa === 'google' ? 'Google Maps' : '5 motores (ArcGIS + USIG + Georef + Photon + OSM)'}</span>`,
     );
     tags.push(
       `<span class="provider-tag">Rutas: ${serverStatus.rutas === 'google' ? 'Google Routes' : 'OSRM manejo real'}</span>`,
     );
+    if ($('inp-gmaps-key')) {
+      $('inp-gmaps-key').placeholder = serverStatus.mapsJsKey
+        ? 'Clave activa (dejá vacío si no querés cambiarla)'
+        : 'Pegá tu GOOGLE_MAPS_API_KEY o Demo Key (AIza...)';
+    }
     strip.innerHTML = tags.join('');
     strip.hidden = false;
   } catch {
@@ -385,10 +391,22 @@ function dominantLocalityFromEntries(entries) {
 function applyWorkingZoneToEntries() {
   const manualLoc = state.workingZone && state.workingZone !== 'auto' ? ZONE_DEFAULT_LOCALIDAD[state.workingZone] : null;
   const fallbackLoc = manualLoc || dominantLocalityFromEntries(state.entries);
-  if (!fallbackLoc) return;
   for (const e of state.entries) {
     if (!e.localidad || e.localidad_inferida) {
-      e.localidad = fallbackLoc;
+      // Si ya hay otro pedido en la misma calle con localidad confirmada, heredamos esa localidad primero.
+      const normCalle = String(e.calle || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const sameStreet = normCalle.length >= 4
+        ? state.entries.find(
+            (other) =>
+              other.id !== e.id &&
+              other.localidad &&
+              !other.localidad_inferida &&
+              String(other.calle || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(normCalle),
+          )
+        : null;
+      const chosenLoc = sameStreet?.localidad || fallbackLoc;
+      if (!chosenLoc) continue;
+      e.localidad = chosenLoc;
       e.localidad_inferida = true;
       e.problemas = (e.problemas || []).filter(
         (p) => !p.includes('identificar la localidad') && !p.includes('Falta la localidad'),
@@ -418,6 +436,20 @@ $('btn-apply-settings').addEventListener('click', async () => {
   if (Number.isFinite(g) && g >= 0.2 && g <= 20) state.settings.groupKm = g;
   if (Number.isFinite(f) && f >= 1 && f <= 200) state.settings.farKm = f;
   saveState();
+
+  const typedKey = $('inp-gmaps-key')?.value.trim();
+  if (typedKey) {
+    const res = await fetch('/api/guardar-clave-maps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: typedKey }),
+    });
+    if (res.ok) {
+      $('inp-gmaps-key').value = '';
+      await initServerStatus();
+    }
+  }
+
   $('settings-panel').hidden = true;
   if (state.plan && state.origin && state.entries.length) {
     await calculateRoute();
@@ -612,14 +644,23 @@ $('inp-screenshots').addEventListener('change', async (ev) => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al leer la captura.');
       const pedidos = data.pedidos || [];
+      let addedFromFile = 0;
       for (const p of pedidos) {
+        const sig = [p.calle, p.altura, p.localidad, p.texto_original].map((x) => String(x || '').trim().toLowerCase()).join('|');
+        const already = state.entries.some(
+          (ex) => [ex.calle, ex.altura, ex.localidad, ex.texto_original].map((x) => String(x || '').trim().toLowerCase()).join('|') === sig,
+        );
+        if (already) continue;
         const cleanAuto = p.calle && p.altura && p.localidad && (!p.problemas || p.problemas.length === 0);
         state.entries.push({ ...p, id: uid(), confirmada: Boolean(cleanAuto), forced: null });
         totalAdded++;
+        addedFromFile++;
       }
-      stEl.textContent = pedidos.length
-        ? `Listo: ${pedidos.length} ${pedidos.length === 1 ? 'pedido leído' : 'pedidos leídos'}`
-        : `No se vieron pedidos en esta imagen${data.notas ? ` (${data.notas})` : ''}`;
+      stEl.textContent = addedFromFile
+        ? `Listo: ${addedFromFile} ${addedFromFile === 1 ? 'pedido nuevo' : 'pedidos nuevos'}`
+        : pedidos.length
+          ? 'Ya estaban cargados en la lista (se evitaron duplicados)'
+          : `No se vieron pedidos en esta imagen${data.notas ? ` (${data.notas})` : ''}`;
       stEl.className = 'upload-item-state ' + (pedidos.length ? 'ok' : 'err');
     } catch (e) {
       stEl.textContent = e.message;
@@ -656,6 +697,17 @@ $('btn-load-demo').addEventListener('click', () => {
 $('btn-manual-from-2').addEventListener('click', () => {
   addBlankEntry();
   goStep(3);
+});
+
+$('btn-clear-from-2').addEventListener('click', () => {
+  if (!confirm('¿Limpiar todos los pedidos cargados para empezar de cero?')) return;
+  state.entries = [];
+  state.plan = null;
+  state.delivered = {};
+  saveState();
+  $('upload-queue').innerHTML = '';
+  $('upload-queue').hidden = true;
+  $('count-entries').textContent = '0';
 });
 
 /* =========================== Paso 3: Revisar direcciones leídas =========================== */
@@ -1157,7 +1209,9 @@ function renderRouteList(plan) {
                 <span>${esc(stop.localidad)}</span>
                 <span class="km-pill">${fmtKm(stop.km)} km desde salida</span>
                 ${stop.ubicadaPorZona ? `<span class="zone-pill-tag">ubicada por zona</span>` : ''}
+                ${stop.aproximadaSN ? `<span class="zone-pill-tag" style="background:var(--amber-bg);color:var(--amber);border-color:var(--amber-border);">S/N · aprox.</span>` : ''}
               </div>
+              ${stop.notaSN ? `<div class="stop-extra-item" style="margin-top:6px;background:var(--amber-bg);color:#5C2E00;">💡 ${esc(stop.notaSN)}</div>` : ''}
             </div>
           </div>
           ${multiPkg}
@@ -1199,7 +1253,124 @@ function renderRouteList(plan) {
   });
 }
 
-/* =========================== Mapa interactivo (Leaflet) =========================== */
+/* =========================== Mapa interactivo (Google Maps JS API o Leaflet) =========================== */
+
+let gmapInstance = null;
+let gmapOverlays = [];
+let gmapInfoWindow = null;
+let gmapLoadedKey = null;
+
+function loadGoogleMapsBootstrap(apiKey) {
+  if (window.google?.maps?.importLibrary && gmapLoadedKey === apiKey) return Promise.resolve();
+  gmapLoadedKey = apiKey;
+  ((g) => {
+    var h, a, k, p = 'The Google Maps JavaScript API', c = 'google', l = 'importLibrary', q = '__ib__', m = document, b = window;
+    b = b[c] || (b[c] = {});
+    var d = b.maps || (b.maps = {}), r = new Set(), e = new URLSearchParams(),
+      u = () => h || (h = new Promise(async (f, n) => {
+        await (a = m.createElement('script'));
+        e.set('libraries', [...r] + '');
+        for (k in g) e.set(k.replace(/[A-Z]/g, (t) => '_' + t[0].toLowerCase()), g[k]);
+        e.set('callback', c + '.maps.' + q);
+        a.src = `https://maps.${c}apis.com/maps/api/js?` + e;
+        d[q] = f;
+        a.onerror = () => (h = n(Error(p + ' could not load.')));
+        m.head.append(a);
+      }));
+    if (!d[l]) d[l] = (f, ...n) => r.add(f) && u().then(() => d[l](f, ...n));
+  })({ key: apiKey, v: 'weekly', language: 'es', region: 'AR' });
+  return Promise.resolve();
+}
+
+async function renderGoogleMap(plan, apiKey) {
+  if (mapInstance) {
+    mapInstance.remove();
+    mapInstance = null;
+    markersLayer = null;
+    $('map').innerHTML = '';
+  }
+  await loadGoogleMapsBootstrap(apiKey);
+  const { Map, InfoWindow, Polyline } = await window.google.maps.importLibrary('maps');
+  const { LatLngBounds } = await window.google.maps.importLibrary('core');
+  const { AdvancedMarkerElement } = await window.google.maps.importLibrary('marker');
+
+  if (!gmapInstance) {
+    gmapInstance = new Map($('map'), {
+      center: { lat: plan.origin.lat, lng: plan.origin.lng },
+      zoom: 12,
+      mapId: 'DEMO_MAP_ID',
+      internalUsageAttributionIds: ['gmp_git_agentskills_v1'],
+      streetViewControl: false,
+      mapTypeControl: false,
+    });
+    gmapInfoWindow = new InfoWindow();
+  }
+
+  for (const ov of gmapOverlays) ov.map = null;
+  gmapOverlays = [];
+
+  const bounds = new LatLngBounds();
+  const makePinEl = (txt, cls) => {
+    const d = document.createElement('div');
+    d.className = `map-pin ${cls || ''}`.trim();
+    d.textContent = txt;
+    return d;
+  };
+
+  const originMarker = new AdvancedMarkerElement({
+    map: gmapInstance,
+    position: { lat: plan.origin.lat, lng: plan.origin.lng },
+    title: 'Punto de partida',
+  });
+  originMarker.append(makePinEl('🏠', 'origin'));
+  originMarker.addListener('click', () => {
+    gmapInfoWindow.setContent(`<strong>Punto de partida</strong><br>${esc(plan.origin.label)}`);
+    gmapInfoWindow.open({ anchor: originMarker, map: gmapInstance });
+  });
+  gmapOverlays.push(originMarker);
+  bounds.extend({ lat: plan.origin.lat, lng: plan.origin.lng });
+
+  const pathPts = [];
+  for (const g of plan.grupos) {
+    for (const s of g.paradas) {
+      const done = Boolean(state.delivered[s.id]);
+      const main = s.pedidos[0] || {};
+      const title = main.calle && main.altura ? `${main.calle} ${main.altura}` : s.direccion;
+      const m = new AdvancedMarkerElement({
+        map: gmapInstance,
+        position: { lat: s.lat, lng: s.lng },
+        title: `#${s.orden} · ${title}`,
+      });
+      m.append(makePinEl(String(s.orden), done ? 'done' : ''));
+      m.addListener('click', () => {
+        gmapInfoWindow.setContent(
+          `<strong>#${s.orden} · ${esc(title)}</strong><br>${esc(s.localidad)} (${fmtKm(s.km)} km)<br>` +
+            `<a href="${googleMapsNavUrl(s)}" target="_blank" rel="noopener">Navegar en Google Maps</a>`,
+        );
+        gmapInfoWindow.open({ anchor: m, map: gmapInstance });
+      });
+      gmapOverlays.push(m);
+      bounds.extend({ lat: s.lat, lng: s.lng });
+      pathPts.push({ lat: s.lat, lng: s.lng });
+    }
+  }
+
+  if (pathPts.length) {
+    pathPts.push({ lat: plan.origin.lat, lng: plan.origin.lng });
+    const poly = new Polyline({
+      path: pathPts,
+      strokeColor: '#2D3277',
+      strokeOpacity: 0.65,
+      strokeWeight: 3,
+      map: gmapInstance,
+    });
+    gmapOverlays.push(poly);
+    gmapInstance.fitBounds(bounds, 28);
+  } else {
+    gmapInstance.setCenter({ lat: plan.origin.lat, lng: plan.origin.lng });
+    gmapInstance.setZoom(14);
+  }
+}
 
 function ensureMap() {
   if (mapInstance || typeof window.L === 'undefined') return;
@@ -1212,6 +1383,11 @@ function ensureMap() {
 }
 
 function renderMap(plan) {
+  // Cumplimiento ToS de Google Maps Platform: si los datos provienen de Google, renderizamos sobre Google Maps JS API.
+  if (plan.proveedores?.mapa === 'google' && serverStatus?.mapsJsKey) {
+    renderGoogleMap(plan, serverStatus.mapsJsKey).catch((err) => console.error(err));
+    return;
+  }
   ensureMap();
   if (!mapInstance || !markersLayer) return;
   markersLayer.clearLayers();

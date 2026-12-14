@@ -49,6 +49,15 @@
             <input type="number" id="inp-far-km" min="3" max="100" step="1" value="15" inputmode="numeric" />
             <span class="field-hint">Si el primer grupo supera este umbral, te mostramos el aviso explícito.</span>
           </label>
+          <div class="field" style="padding-top:10px; border-top:1px solid var(--border);">
+            <span class="field-label">Google Maps Platform Key (opcional · Demo Key gratuita)</span>
+            <input type="password" id="inp-gmaps-key" placeholder="Pegá tu GOOGLE_MAPS_API_KEY o Demo Key (AIza...)" autocomplete="off" />
+            <span class="field-hint">
+              Podés sacar una <strong>Maps Demo Key gratuita sin tarjeta</strong> en
+              <a href="https://mapsplatform.google.com/maps-demo-key?utm_campaign=gmp_git_agentskills_v1" target="_blank" rel="noopener">mapsplatform.google.com/maps-demo-key</a>
+              y pegarla acá para usar Mapa Google, Geocoding API, Places API (New) y Routes API oficiales.
+            </span>
+          </div>
         </div>
         <div class="settings-actions">
           <button type="button" id="btn-apply-settings" class="btn btn-primary">Guardar ajustes</button>
@@ -151,6 +160,9 @@
         <div class="divider"><span>opciones para probar o cargar a mano</span></div>
 
         <div class="stack-sm">
+          <button type="button" id="btn-clear-from-2" class="btn btn-ghost-danger btn-block">
+            🧹 Limpiar lista anterior y empezar reparto nuevo
+          </button>
           <button type="button" id="btn-load-demo" class="btn btn-secondary btn-block">
             Cargar caso de prueba (10 direcciones reales de Zona Norte)
           </button>

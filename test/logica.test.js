@@ -8,6 +8,7 @@ import { evaluateGoogle, evaluateGeoref, evaluateArcgis, pickCandidateByZone, cl
 import { streetMatches } from '../lib/text.js';
 import { localityCheck, partidosFor, findLocalityInText, inferWorkingZone } from '../lib/localidades.js';
 import { parseOcrLines } from '../lib/ocr-free.js';
+import { decodePolyline6, maneuverTextEs, buildFallbackGuidedRoute, getGuidedRoute } from '../lib/routing.js';
 
 const S = settingsFrom({});
 
@@ -278,4 +279,21 @@ test('casos reales de Pilar: Ohiggins, Cortéz, Pasteur, Ruta Provincial 25 SN y
     S,
   );
   assert.equal(okArc.ok, true);
+});
+
+test('ruta guiada GPS: soporta maniobras en español, mismo punto sin crashear y respaldo sin conexión', async () => {
+  assert.equal(maneuverTextEs({ name: 'Sebastián Elcano', maneuver: { type: 'turn', modifier: 'right' } }), 'Doblá a la derecha por Sebastián Elcano');
+  assert.equal(maneuverTextEs({ name: 'Ruta 28', maneuver: { type: 'roundabout', exit: 2 } }), 'En la rotonda, tomá la 2ª salida por Ruta 28');
+
+  // Si origen y destino están a menos de 25 m, responde al instante sin fallar
+  const samePt = await getGuidedRoute({ lat: -34.4587, lng: -58.9142 }, { lat: -34.45875, lng: -58.91422 });
+  assert.equal(samePt.motor, 'en-destino');
+  assert.equal(samePt.path.length, 2);
+
+  // Respaldo directo nunca lanza excepción
+  const fb = buildFallbackGuidedRoute({ lat: -34.49, lng: -58.62 }, { lat: -34.45, lng: -58.91 });
+  assert.equal(fb.aproximada, true);
+  assert.equal(fb.path.length, 2);
+  assert.ok(fb.distanciaKm > 20);
+  assert.ok(Array.isArray(decodePolyline6('')));
 });

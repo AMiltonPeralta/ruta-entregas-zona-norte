@@ -15,7 +15,7 @@ loadEnv(path.join(ROOT, '.env'));
 const { DEFAULTS } = await import('./lib/config.js');
 const { extractFromImage, visionAvailable, visionProvider } = await import('./lib/extract.js');
 const { searchPlace, geoProvider, resolveGoogleMapsLink } = await import('./lib/geocode.js');
-const { routingProvider } = await import('./lib/routing.js');
+const { routingProvider, getGuidedRoute } = await import('./lib/routing.js');
 const { makePlan } = await import('./lib/plan.js');
 
 const PUBLIC = path.join(ROOT, 'public');
@@ -122,6 +122,11 @@ async function api(req, res, url) {
   if (url.pathname === '/api/calcular') {
     const body = await readJson(req, 2 * 1024 * 1024);
     return send(res, 200, await makePlan(body));
+  }
+  if (url.pathname === '/api/ruta-guiada') {
+    const body = await readJson(req, 32 * 1024);
+    if (!body?.from || !body?.to) return send(res, 400, { error: 'Faltan coordenadas de origen y destino.' });
+    return send(res, 200, await getGuidedRoute(body.from, body.to));
   }
   return send(res, 404, { error: 'No existe' });
 }

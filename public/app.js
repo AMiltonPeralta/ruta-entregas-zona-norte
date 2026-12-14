@@ -1225,12 +1225,17 @@ function renderRouteList(plan) {
               : ''
           }
           <div class="stop-actions">
-            <a class="btn btn-nav" href="${googleMapsNavUrl(stop)}" target="_blank" rel="noopener">
-              🗺️ Abrir en Maps
-            </a>
+            <button type="button" class="btn btn-primary btn-nav-inapp" data-go-sid="${esc(stop.id)}">
+              ▶️ Ir (GPS)
+            </button>
             <button type="button" class="btn btn-deliver ${isDone ? 'is-done' : ''}" data-toggle-sid="${esc(stop.id)}">
               ${isDone ? '✓ Entregada' : 'Marcar entregada'}
             </button>
+          </div>
+          <div style="margin-top:6px;">
+            <a class="btn btn-outline btn-sm btn-block" href="${googleMapsNavUrl(stop)}" target="_blank" rel="noopener">
+              🗺️ Abrir en Google Maps externo
+            </a>
           </div>
         </article>
       `;
@@ -1249,6 +1254,14 @@ function renderRouteList(plan) {
       else state.delivered[sid] = true;
       saveState();
       renderPlan();
+    });
+  });
+
+  container.querySelectorAll('[data-go-sid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const allStops = plan.grupos.flatMap((g) => g.paradas);
+      const stop = allStops.find((s) => s.id === btn.dataset.goSid);
+      if (stop) openFullscreenNav(stop, true);
     });
   });
 }
@@ -1374,7 +1387,12 @@ async function renderGoogleMap(plan, apiKey) {
 
 function ensureMap() {
   if (mapInstance || typeof window.L === 'undefined') return;
-  mapInstance = window.L.map('map', { zoomControl: true });
+  const initPt = state.plan?.origin || { lat: -34.475, lng: -58.78 };
+  mapInstance = window.L.map('map', {
+    zoomControl: true,
+    center: [initPt.lat, initPt.lng],
+    zoom: 12,
+  });
   window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; OpenStreetMap',
@@ -1390,6 +1408,7 @@ function renderMap(plan) {
   }
   ensureMap();
   if (!mapInstance || !markersLayer) return;
+  mapInstance.invalidateSize({ pan: false });
   markersLayer.clearLayers();
 
   const bounds = [];
@@ -1443,6 +1462,488 @@ function renderMap(plan) {
 
 $('btn-fit-map').addEventListener('click', () => {
   if (state.plan) renderMap(state.plan);
+});
+
+/* =========================== Modo GPS Pantalla Completa + Camino Azul + Voz Guía =========================== */
+
+let navMap = null;
+let navMarkersLayer = null;
+let navRouteLayer = null;
+let navGpsMarker = null;
+let navWatchId = null;
+let navSelectedStop = null;
+let navCurrentPos = null;
+let navLastDeliveredStop = null;
+let navFollowGps = false;
+let navReqSeq = 0;
+let navResizeObsAttached = false;
+let navSteps = [];
+let navStepIdx = 0;
+let navVoiceOn = true;
+let navLastSpoken = '';
+
+function speakEs(text) {
+  if (!navVoiceOn || !('speechSynthesis' in window) || !text) return;
+  if (text === navLastSpoken) return;
+  navLastSpoken = text;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'es-AR';
+    u.rate = 1.05;
+    window.speechSynthesis.speak(u);
+  } catch { /* ignorar si el navegador bloquea audio */ }
+}
+
+function distMeters(a, b) {
+  const R = 6371000;
+  const toR = (d) => (d * Math.PI) / 180;
+  const dLat = toR(b.lat - a.lat);
+  const dLng = toR(b.lng - a.lng);
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(toR(a.lat)) * Math.cos(toR(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+
+function isReliableZonaNorteGps(coords) {
+  if (!coords || !Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) return false;
+  // Descartamos geolocalización por IP de escritorio (> 1800 m de error) o fuera de AMBA Norte
+  if (Number.isFinite(coords.accuracy) && coords.accuracy > 1800) return false;
+  return (
+    coords.latitude >= -34.70 &&
+    coords.latitude <= -34.10 &&
+    coords.longitude >= -59.30 &&
+    coords.longitude <= -58.35
+  );
+}
+
+function allPlanStops() {
+  return state.plan ? state.plan.grupos.flatMap((g) => g.paradas) : [];
+}
+
+function nextPendingAfter(currentStop = null) {
+  const all = allPlanStops();
+  if (!all.length) return null;
+  if (currentStop) {
+    const idx = all.findIndex((s) => s.id === currentStop.id);
+    if (idx >= 0) {
+      for (let i = idx + 1; i < all.length; i++) {
+        if (!state.delivered[all[i].id]) return all[i];
+      }
+    }
+  }
+  return all.find((s) => !state.delivered[s.id]) || null;
+}
+
+function stopDisplayTitle(s) {
+  const m = s.pedidos?.[0] || {};
+  return m.calle && m.altura ? `${m.calle} ${m.altura}` : s.direccion;
+}
+
+function stopExtraSummary(s) {
+  const bits = [];
+  if (s.paquetes > 1) bits.push(`📦 ${s.paquetes} paquetes`);
+  for (const p of s.pedidos || []) {
+    if (p.piso || p.depto) bits.push(`Piso/Dpto: ${[p.piso, p.depto].filter(Boolean).join(' ')}`);
+    if (p.destinatario) bits.push(`Recibe: ${p.destinatario}`);
+    if (p.observaciones) bits.push(p.observaciones);
+  }
+  if (s.notaSN) bits.push(s.notaSN);
+  return [...new Set(bits)].join(' · ');
+}
+
+function refreshNavMapSize() {
+  if (!navMap || $('nav-fullscreen').hidden) return;
+  navMap.invalidateSize({ pan: false });
+}
+
+function ensureNavMap() {
+  if (typeof window.L === 'undefined') return;
+  if (!navMap) {
+    const initPt = state.plan?.origin || { lat: -34.475, lng: -58.78 };
+    navMap = window.L.map('nav-map', {
+      zoomControl: true,
+      center: [initPt.lat, initPt.lng],
+      zoom: 13,
+    });
+    window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap',
+    }).addTo(navMap);
+    navRouteLayer = window.L.layerGroup().addTo(navMap);
+    navMarkersLayer = window.L.layerGroup().addTo(navMap);
+    navMap.on('dragstart', () => {
+      navFollowGps = false;
+    });
+  }
+  if (!navResizeObsAttached && 'ResizeObserver' in window) {
+    const el = $('nav-map');
+    if (el) {
+      navResizeObsAttached = true;
+      new ResizeObserver(() => refreshNavMapSize()).observe(el);
+    }
+  }
+}
+
+function renderNavMarkers() {
+  if (!navMap || !navMarkersLayer || !state.plan) return [];
+  navMarkersLayer.clearLayers();
+  const bounds = [];
+
+  const oIcon = window.L.divIcon({
+    className: '',
+    html: `<div class="map-pin origin" title="Punto de partida">🏠</div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+  });
+  window.L.marker([state.plan.origin.lat, state.plan.origin.lng], { icon: oIcon })
+    .bindPopup(`<strong>Punto de partida</strong><br>${esc(state.plan.origin.label)}`)
+    .addTo(navMarkersLayer);
+  bounds.push([state.plan.origin.lat, state.plan.origin.lng]);
+
+  for (const s of allPlanStops()) {
+    const done = Boolean(state.delivered[s.id]);
+    const active = navSelectedStop && navSelectedStop.id === s.id;
+    const cls = active ? 'active-target' : done ? 'done' : '';
+    const icon = window.L.divIcon({
+      className: '',
+      html: `<div class="map-pin ${cls}">${s.orden}</div>`,
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+    });
+    const mk = window.L.marker([s.lat, s.lng], { icon, zIndexOffset: active ? 600 : 0 }).addTo(navMarkersLayer);
+    mk.on('click', () => selectNavStop(s, false));
+    bounds.push([s.lat, s.lng]);
+  }
+  return bounds;
+}
+
+function resolveRouteOrigin(stop, explicitFromStop = null) {
+  if (navCurrentPos) {
+    return { pt: navCurrentPos, label: 'tu GPS' };
+  }
+  const prev = explicitFromStop || navLastDeliveredStop;
+  if (prev && prev.id !== stop.id) {
+    return { pt: { lat: prev.lat, lng: prev.lng }, label: `parada #${prev.orden}` };
+  }
+  return { pt: state.plan.origin, label: 'salida' };
+}
+
+function updateNavBottomButtons(stop) {
+  const all = allPlanStops();
+  const pendingCount = all.filter((s) => !state.delivered[s.id]).length;
+  const isDone = stop ? Boolean(state.delivered[stop.id]) : false;
+  const badge = $('nav-stop-badge');
+  badge.classList.toggle('is-done-badge', isDone);
+
+  const doneBtn = $('btn-nav-done-next');
+  if (pendingCount === 0) {
+    doneBtn.textContent = '🎉 Todas entregadas';
+  } else if (isDone) {
+    doneBtn.textContent = '⏭️ Ir a siguiente pendiente';
+  } else if (pendingCount === 1) {
+    doneBtn.textContent = '✓ Marcar última entrega';
+  } else {
+    doneBtn.textContent = '✓ Entregada → Siguiente';
+  }
+}
+
+function selectNavStop(stop, autoGo = false, fromStop = null) {
+  if (!stop || !state.plan) return;
+  navReqSeq++;
+  navSelectedStop = stop;
+  navSteps = [];
+  navStepIdx = 0;
+
+  $('nav-stop-badge').textContent = String(stop.orden);
+  $('nav-stop-title').textContent = stopDisplayTitle(stop);
+  $('nav-stop-meta').textContent = `${stop.localidad} · ${fmtKm(stop.km)} km desde salida${stop.paquetes > 1 ? ` · ${stop.paquetes} paquetes` : ''}`;
+
+  const notes = stopExtraSummary(stop);
+  const notesBox = $('nav-stop-notes');
+  if (notesBox) {
+    notesBox.textContent = notes;
+    notesBox.hidden = !notes;
+  }
+
+  const gmapsLink = $('btn-nav-gmaps');
+  if (gmapsLink) gmapsLink.href = googleMapsNavUrl(stop);
+
+  updateNavBottomButtons(stop);
+
+  if (navRouteLayer) navRouteLayer.clearLayers();
+  renderNavMarkers();
+  refreshNavMapSize();
+
+  if (autoGo) {
+    const { pt: fromPt } = resolveRouteOrigin(stop, fromStop);
+    if (navMap) {
+      // Vista previa inmediata (0 ms) para que el mapa y los pines siempre se vean nítidos mientras llega el camino por calles
+      window.L.polyline(
+        [
+          [fromPt.lat, fromPt.lng],
+          [stop.lat, stop.lng],
+        ],
+        { color: '#1A73E8', weight: 4, opacity: 0.45, dashArray: '8 8' },
+      ).addTo(navRouteLayer);
+      navMap.fitBounds(
+        [
+          [fromPt.lat, fromPt.lng],
+          [stop.lat, stop.lng],
+        ],
+        { padding: [52, 52], maxZoom: 16 },
+      );
+    }
+    startBlueRoute(stop, fromStop);
+  } else {
+    $('nav-turn-icon').textContent = '📍';
+    $('nav-turn-text').textContent = `Parada #${stop.orden}: ${stopDisplayTitle(stop)}`;
+    $('nav-turn-sub').textContent = 'Apretá "▶️ Ir (camino azul)" para trazar la ruta calle por calle';
+    refreshNavMapSize();
+    if (navMap) {
+      navMap.setView([stop.lat, stop.lng], 15);
+    }
+  }
+}
+
+function updateTurnBanner() {
+  if (!navSteps.length) return;
+  const st = navSteps[Math.min(navStepIdx, navSteps.length - 1)];
+  $('nav-turn-icon').textContent = st.icono || '⬆️';
+  $('nav-turn-text').textContent = st.texto;
+  const distTxt = st.distanciaM >= 1000 ? `${(st.distanciaM / 1000).toFixed(1)} km` : `${st.distanciaM} m`;
+  $('nav-turn-sub').textContent =
+    st.distanciaM > 0
+      ? `Tramo: ${distTxt}${navSelectedStop ? ` · Hacia #${navSelectedStop.orden} ${stopDisplayTitle(navSelectedStop)}` : ''}`
+      : 'Destino alcanzado';
+  refreshNavMapSize();
+}
+
+function startGpsWatch() {
+  if (navWatchId != null || !navigator.geolocation) return;
+  navWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      if (!isReliableZonaNorteGps(pos.coords)) return;
+      const nextPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      const movedEnough = !navCurrentPos || distMeters(navCurrentPos, nextPos) >= 8;
+      navCurrentPos = nextPos;
+      if (navMap) {
+        if (!navGpsMarker) {
+          const gpsIcon = window.L.divIcon({
+            className: '',
+            html: `<div class="map-pin gps-dot"></div>`,
+            iconSize: [20, 20],
+            iconAnchor: [10, 10],
+          });
+          navGpsMarker = window.L.marker([navCurrentPos.lat, navCurrentPos.lng], { icon: gpsIcon, zIndexOffset: 1000 }).addTo(navMap);
+        } else {
+          navGpsMarker.setLatLng([navCurrentPos.lat, navCurrentPos.lng]);
+        }
+        if (navFollowGps && movedEnough) {
+          navMap.panTo([navCurrentPos.lat, navCurrentPos.lng], { animate: true });
+        }
+      }
+      // Avanza al siguiente paso de voz cuando te acercás a menos de 45 metros de la maniobra actual
+      if (navSteps.length && navStepIdx < navSteps.length - 1) {
+        const nextSt = navSteps[navStepIdx + 1];
+        if (nextSt.lat != null && distMeters(navCurrentPos, nextSt) < 45) {
+          navStepIdx++;
+          updateTurnBanner();
+          speakEs(navSteps[navStepIdx].texto);
+        }
+      }
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 },
+  );
+}
+
+async function fetchGuidedRouteWithRetry(from, to) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 14000);
+      try {
+        const res = await fetch('/api/ruta-guiada', {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from, to }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'No pude trazar el camino azul.');
+        return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  throw lastErr || new Error('No pude conectar con el servidor de rutas.');
+}
+
+async function startBlueRoute(stop, fromStop = null) {
+  if (!stop || !state.plan) return;
+  const seq = ++navReqSeq;
+  ensureNavMap();
+  refreshNavMapSize();
+
+  const { pt: from, label: fromLabel } = resolveRouteOrigin(stop, fromStop);
+  $('nav-turn-icon').textContent = '⏳';
+  $('nav-turn-text').textContent = `Trazando camino azul a parada #${stop.orden}...`;
+  $('nav-turn-sub').textContent = `${stopDisplayTitle(stop)} (desde ${fromLabel})`;
+  refreshNavMapSize();
+
+  startGpsWatch();
+
+  try {
+    const data = await fetchGuidedRouteWithRetry(from, { lat: stop.lat, lng: stop.lng });
+    if (seq !== navReqSeq) return; // El usuario ya cambió a otra parada
+
+    navRouteLayer.clearLayers();
+    if (Array.isArray(data.path) && data.path.length >= 2) {
+      // Borde blanco + camino azul grueso estilo GPS
+      window.L.polyline(data.path, { color: '#FFFFFF', weight: 10, opacity: 0.92 }).addTo(navRouteLayer);
+      const blueLine = window.L.polyline(data.path, {
+        color: '#1A73E8',
+        weight: 6,
+        opacity: 1,
+        dashArray: data.aproximada ? '10 8' : null,
+      }).addTo(navRouteLayer);
+      refreshNavMapSize();
+      navMap.fitBounds(blueLine.getBounds(), { padding: [50, 50], maxZoom: 17 });
+    } else if (navMap) {
+      navMap.setView([stop.lat, stop.lng], 16);
+    }
+
+    navSteps = data.steps || [];
+    navStepIdx = navSteps.length > 1 ? 1 : 0;
+    navLastSpoken = '';
+    updateTurnBanner();
+    $('nav-stop-meta').textContent = `A ${fmtKm(data.distanciaKm)} km (~${data.duracionMin} min desde ${fromLabel}) · ${stop.localidad}`;
+
+    const firstSpeech = `Parada ${stop.orden}, ${stopDisplayTitle(stop)}. ${navSteps[navStepIdx]?.texto || ''}`;
+    speakEs(firstSpeech);
+  } catch (err) {
+    if (seq !== navReqSeq) return;
+    $('nav-turn-icon').textContent = '🧭';
+    $('nav-turn-text').textContent = `Parada #${stop.orden}: ${stopDisplayTitle(stop)}`;
+    $('nav-turn-sub').textContent = 'Sin conexión temporal de calles · Podés tocar "↗ Google Maps" arriba';
+    refreshNavMapSize();
+    if (navMap) {
+      navMap.fitBounds(
+        [
+          [from.lat, from.lng],
+          [stop.lat, stop.lng],
+        ],
+        { padding: [52, 52], maxZoom: 16 },
+      );
+    }
+  }
+}
+
+function openFullscreenNav(stop = null, autoGo = false) {
+  if (!state.plan) return;
+  navLastDeliveredStop = null;
+  $('nav-fullscreen').hidden = false;
+  document.body.style.overflow = 'hidden';
+  ensureNavMap();
+  refreshNavMapSize();
+
+  const target = stop || nextPendingAfter(null) || allPlanStops()[0] || null;
+  const bounds = renderNavMarkers();
+  if (target) {
+    selectNavStop(target, autoGo);
+    if (!autoGo && bounds.length > 1 && navMap) {
+      navMap.fitBounds(bounds, { padding: [36, 36] });
+    }
+  }
+
+  requestAnimationFrame(() => {
+    refreshNavMapSize();
+    setTimeout(refreshNavMapSize, 140);
+  });
+}
+
+function closeFullscreenNav() {
+  navReqSeq++;
+  $('nav-fullscreen').hidden = true;
+  document.body.style.overflow = '';
+  navFollowGps = false;
+  if (navWatchId != null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(navWatchId);
+    navWatchId = null;
+  }
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  if (state.plan) renderMap(state.plan);
+}
+
+function stepNavRelative(delta) {
+  const all = allPlanStops();
+  if (!all.length) return;
+  const curIdx = navSelectedStop ? all.findIndex((s) => s.id === navSelectedStop.id) : 0;
+  const nextIdx = ((curIdx < 0 ? 0 : curIdx) + delta + all.length) % all.length;
+  selectNavStop(all[nextIdx], false);
+}
+
+$('btn-open-fullscreen').addEventListener('click', () => openFullscreenNav(null, false));
+$('btn-nav-close').addEventListener('click', closeFullscreenNav);
+$('btn-nav-go').addEventListener('click', () => {
+  if (navSelectedStop) startBlueRoute(navSelectedStop);
+});
+$('btn-nav-prev').addEventListener('click', () => stepNavRelative(-1));
+$('btn-nav-next').addEventListener('click', () => stepNavRelative(1));
+$('btn-nav-fit-all').addEventListener('click', () => {
+  if (!navMap || !state.plan) return;
+  navFollowGps = false;
+  const bounds = renderNavMarkers();
+  if (bounds.length > 1) navMap.fitBounds(bounds, { padding: [36, 36] });
+});
+$('btn-nav-voice').addEventListener('click', () => {
+  navVoiceOn = !navVoiceOn;
+  $('btn-nav-voice').textContent = navVoiceOn ? '🔊 Voz: ON' : '🔇 Voz: OFF';
+  if (!navVoiceOn && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+});
+$('btn-nav-center').addEventListener('click', () => {
+  if (!navMap) return;
+  if (navCurrentPos) {
+    navFollowGps = true;
+    navMap.setView([navCurrentPos.lat, navCurrentPos.lng], 16);
+  } else if (navSelectedStop) {
+    navMap.setView([navSelectedStop.lat, navSelectedStop.lng], 15);
+  }
+});
+$('btn-nav-done-next').addEventListener('click', () => {
+  if (!navSelectedStop || !state.plan) return;
+  const completed = navSelectedStop;
+  const wasAlreadyDone = Boolean(state.delivered[completed.id]);
+  if (!wasAlreadyDone) {
+    state.delivered[completed.id] = true;
+    saveState();
+    renderProgress(state.plan);
+    renderRouteList(state.plan);
+  }
+  navLastDeliveredStop = completed;
+
+  const next = nextPendingAfter(completed);
+  if (next) {
+    selectNavStop(next, true, completed);
+  } else {
+    navReqSeq++;
+    if (navRouteLayer) navRouteLayer.clearLayers();
+    const bounds = renderNavMarkers();
+    updateNavBottomButtons(completed);
+    if (navMap && bounds.length > 1) {
+      navMap.fitBounds(bounds, { padding: [40, 40] });
+    }
+    speakEs('¡Terminaste todas las entregas del recorrido!');
+    $('nav-turn-icon').textContent = '🎉';
+    $('nav-turn-text').textContent = '¡Terminaste todas las entregas!';
+    $('nav-turn-sub').textContent = `Las ${allPlanStops().length} paradas están marcadas como entregadas`;
+    refreshNavMapSize();
+  }
 });
 
 /* =========================== Arranque =========================== */

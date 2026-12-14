@@ -247,7 +247,10 @@
       <div class="card map-card">
         <div class="map-head">
           <h2 class="map-title">Mapa del recorrido</h2>
-          <button type="button" id="btn-fit-map" class="text-btn">Ver todo</button>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btn-fit-map" class="text-btn">Ver todo</button>
+            <button type="button" id="btn-open-fullscreen" class="btn btn-primary btn-sm">⛶ Pantalla completa</button>
+          </div>
         </div>
         <div id="map" class="map-box" aria-label="Mapa de entregas"></div>
       </div>
@@ -256,6 +259,47 @@
       <div id="route-container" class="route-container"></div>
     </section>
   </main>
+
+  <!-- MODO GPS PANTALLA COMPLETA + CAMINO AZUL + VOZ GUÍA -->
+  <div id="nav-fullscreen" class="nav-fullscreen" hidden>
+    <div id="nav-top-banner" class="nav-top-banner">
+      <div class="nav-turn-row">
+        <span id="nav-turn-icon" class="nav-turn-icon" aria-hidden="true">🗺️</span>
+        <div class="nav-turn-info">
+          <div id="nav-turn-text" class="nav-turn-text">Tocá una parada o apretá Ir para empezar</div>
+          <div id="nav-turn-sub" class="nav-turn-sub">Mapa de entregas en pantalla completa</div>
+        </div>
+      </div>
+      <div class="nav-top-controls">
+        <button type="button" id="btn-nav-voice" class="nav-pill-btn">🔊 Voz: ON</button>
+        <button type="button" id="btn-nav-center" class="nav-pill-btn">🎯 Centrar</button>
+        <button type="button" id="btn-nav-fit-all" class="nav-pill-btn">🗺️ Ver todas</button>
+        <a id="btn-nav-gmaps" class="nav-pill-btn nav-pill-link" href="#" target="_blank" rel="noopener">↗ Google Maps</a>
+        <button type="button" id="btn-nav-close" class="nav-pill-btn nav-pill-close">✕ Cerrar</button>
+      </div>
+    </div>
+
+    <div id="nav-map" class="nav-map" aria-label="Mapa GPS a pantalla completa"></div>
+
+    <div id="nav-bottom-sheet" class="nav-bottom-sheet">
+      <div class="nav-stop-head">
+        <div id="nav-stop-badge" class="stop-number">1</div>
+        <div class="stop-main">
+          <div id="nav-stop-title" class="nav-stop-title">Seleccioná una parada</div>
+          <div id="nav-stop-meta" class="nav-stop-meta"></div>
+          <div id="nav-stop-notes" class="nav-stop-notes" hidden></div>
+        </div>
+        <div class="nav-step-arrows">
+          <button type="button" id="btn-nav-prev" class="nav-arrow-btn" title="Parada anterior" aria-label="Parada anterior">◀</button>
+          <button type="button" id="btn-nav-next" class="nav-arrow-btn" title="Siguiente parada" aria-label="Siguiente parada">▶</button>
+        </div>
+      </div>
+      <div class="nav-bottom-actions">
+        <button type="button" id="btn-nav-go" class="btn btn-primary">▶️ Ir (camino azul)</button>
+        <button type="button" id="btn-nav-done-next" class="btn btn-deliver">✓ Entregada → Siguiente</button>
+      </div>
+    </div>
+  </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script type="module" src="/app.js"></script>

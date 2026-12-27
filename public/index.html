@@ -126,11 +126,11 @@
       </div>
     </section>
 
-    <!-- PASO 2: SUBIR CAPTURAS -->
+    <!-- PASO 2: SUBIR CAPTURAS POR TANDAS DE A 3 -->
     <section id="step-2" class="step-section" hidden>
       <div class="card">
-        <h2 class="step-title">Ahora subí todas las capturas de tus pedidos</h2>
-        <p class="step-desc">Podés elegir varias imágenes a la vez. La app lee calle, altura, localidad y observaciones sin inventar ningún dato.</p>
+        <h2 class="step-title">Subí tus capturas en tandas de a 3</h2>
+        <p class="step-desc">Te mostramos en vivo si cada tanda se leyó bien. Si alguna foto falla, te avisamos antes de pasar a la siguiente tanda.</p>
 
         <div class="zone-selector-box">
           <label for="select-working-zone" class="field-label">Zona de reparto de hoy</label>
@@ -148,14 +148,54 @@
           <span class="field-hint">Si sabés en qué zona te tocó laburar hoy, elegila acá para que resuelva calles repetidas automáticamente.</span>
         </div>
 
-        <label for="inp-screenshots" class="upload-box" id="upload-dropzone">
-          <input type="file" id="inp-screenshots" accept="image/*" multiple hidden />
-          <span class="upload-icon" aria-hidden="true">📲</span>
-          <span class="upload-main">Elegir capturas de pantalla</span>
-          <span class="upload-hint">Tocá acá para seleccionar una o varias fotos</span>
-        </label>
+        <!-- Pregunta inicial: ¿cuántas capturas vas a subir? -->
+        <div id="batch-setup-box" class="batch-setup-box">
+          <label class="field-label" for="inp-batch-total">¿Cuántas capturas vas a subir hoy?</label>
+          <p class="field-hint" style="margin:2px 0 8px;">Si son más de 3, las vamos cargando en tandas de a 3 para revisar en vivo que no se pierda ninguna dirección.</p>
+          <div class="batch-quick-chips">
+            <button type="button" class="chip" data-batch-qty="3">1 a 3</button>
+            <button type="button" class="chip" data-batch-qty="6">4 a 6</button>
+            <button type="button" class="chip" data-batch-qty="9">7 a 9</button>
+            <button type="button" class="chip" data-batch-qty="12">10 a 12</button>
+            <button type="button" class="chip" data-batch-qty="15">13 a 15</button>
+          </div>
+          <div class="batch-custom-row">
+            <input type="number" id="inp-batch-total" min="1" max="60" value="3" inputmode="numeric" aria-label="Cantidad exacta de capturas" />
+            <button type="button" id="btn-start-batches" class="btn btn-primary">Empezar carga</button>
+          </div>
+        </div>
 
-        <div id="upload-queue" class="upload-queue" hidden></div>
+        <!-- Panel activo de la tanda actual -->
+        <div id="batch-active-box" class="batch-active-box" hidden>
+          <div class="batch-progress-head">
+            <div>
+              <strong id="batch-progress-title">Tanda 1 de 1</strong>
+              <div id="batch-progress-sub" class="field-hint">0 de 3 capturas · 0 pedidos leídos</div>
+            </div>
+            <button type="button" id="btn-change-batch-qty" class="text-btn">Cambiar cantidad</button>
+          </div>
+          <div class="progress-bar-track" style="margin:8px 0 12px;">
+            <div id="batch-progress-fill" class="progress-bar-fill" style="width:0%"></div>
+          </div>
+
+          <label for="inp-screenshots" class="upload-box" id="upload-dropzone">
+            <input type="file" id="inp-screenshots" accept="image/*" multiple hidden />
+            <span class="upload-icon" aria-hidden="true">📲</span>
+            <span class="upload-main" id="upload-dropzone-title">Subir Tanda 1 (hasta 3 capturas)</span>
+            <span class="upload-hint" id="upload-dropzone-hint">Elegí hasta 3 fotos y mirá en vivo cómo se leen</span>
+          </label>
+          <input type="file" id="inp-reupload-single" accept="image/*" hidden />
+
+          <div id="upload-queue" class="upload-queue" hidden></div>
+
+          <div id="batch-footer" class="batch-footer" hidden>
+            <div id="batch-verdict" class="batch-verdict"></div>
+            <div class="stack-sm">
+              <button type="button" id="btn-next-batch" class="btn btn-primary btn-block">➡️ Subir siguiente tanda</button>
+              <button type="button" id="btn-finish-batches" class="btn btn-outline btn-block">Terminar acá y revisar pedidos</button>
+            </div>
+          </div>
+        </div>
 
         <div class="divider"><span>opciones para probar o cargar a mano</span></div>
 

@@ -1362,3 +1362,113 @@ textarea:focus {
   font-size: 14.5px;
   padding: 10px 12px;
 }
+
+/* Paso 2: Tandas de a 3 capturas con revisión en vivo */
+.batch-setup-box,
+.batch-active-box {
+  margin-top: 12px;
+  padding: 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+}
+
+.batch-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.batch-custom-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.batch-custom-row input {
+  width: 92px;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.batch-custom-row .btn {
+  flex: 1;
+}
+
+.batch-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.upload-item.has-issue {
+  border-color: var(--red-border);
+  background: var(--red-bg);
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.upload-item.is-ok {
+  border-color: var(--green-border);
+  background: #F4FBF6;
+}
+
+.upload-item-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.upload-item-found {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.upload-item-found li + li {
+  margin-top: 2px;
+}
+
+.upload-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.upload-inline-form {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--red-border);
+}
+
+.batch-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.batch-verdict {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.batch-verdict.ok {
+  background: #E8F8EE;
+  border: 1.5px solid var(--green-border);
+  color: #115E34;
+}
+
+.batch-verdict.warn {
+  background: var(--red-bg);
+  border: 1.5px solid var(--red-border);
+  color: var(--red);
+}

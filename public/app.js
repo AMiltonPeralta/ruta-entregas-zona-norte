@@ -609,71 +609,339 @@ function fileToCompressedDataUrl(file) {
   });
 }
 
-$('inp-screenshots').addEventListener('change', async (ev) => {
-  const files = Array.from(ev.target.files || []);
-  ev.target.value = '';
-  if (!files.length) return;
-  showError(null);
+const BATCH_SIZE = 3;
+const batchState = {
+  active: false,
+  plannedTotal: 3,
+  totalBatches: 1,
+  currentBatch: 1,
+  processedBefore: 0,
+  items: [], // { id, name, thumbUrl, status: 'loading'|'ok'|'issue'|'resolved', message, found: string[], errorDetail }
+  reuploadTargetId: null,
+};
+
+function remainingInCurrentBatch() {
+  const remainingTotal = Math.max(1, batchState.plannedTotal - batchState.processedBefore);
+  return Math.min(BATCH_SIZE, remainingTotal);
+}
+
+function startBatchSession(qty) {
+  const n = Math.max(1, Math.min(60, parseInt(qty, 10) || 3));
+  batchState.active = true;
+  batchState.plannedTotal = n;
+  batchState.totalBatches = Math.ceil(n / BATCH_SIZE);
+  batchState.currentBatch = 1;
+  batchState.processedBefore = 0;
+  batchState.items = [];
+  batchState.reuploadTargetId = null;
+  $('inp-batch-total').value = String(n);
+  $('batch-setup-box').hidden = true;
+  $('batch-active-box').hidden = false;
+  renderBatchUi();
+}
+
+function renderBatchUi() {
+  const cap = remainingInCurrentBatch();
+  const doneCount = batchState.processedBefore + batchState.items.filter((it) => it.status !== 'loading').length;
+  const pct = batchState.plannedTotal ? Math.min(100, Math.round((doneCount / batchState.plannedTotal) * 100)) : 0;
+
+  $('batch-progress-title').textContent =
+    batchState.totalBatches > 1
+      ? `Tanda ${batchState.currentBatch} de ${batchState.totalBatches}`
+      : 'Tanda única (hasta 3 capturas)';
+  $('batch-progress-sub').textContent =
+    `${Math.min(doneCount, batchState.plannedTotal)} de ${batchState.plannedTotal} capturas · ${state.entries.length} ${state.entries.length === 1 ? 'pedido listo' : 'pedidos listos'}`;
+  $('batch-progress-fill').style.width = `${pct}%`;
+
+  const hasItems = batchState.items.length > 0;
+  const loadingAny = batchState.items.some((it) => it.status === 'loading');
+  const issues = batchState.items.filter((it) => it.status === 'issue');
+
+  $('upload-dropzone').hidden = hasItems && !loadingAny && batchState.items.length >= cap;
+  $('upload-dropzone-title').textContent = `Subir Tanda ${batchState.currentBatch} (hasta ${cap} ${cap === 1 ? 'captura' : 'capturas'})`;
+  $('upload-dropzone-hint').textContent =
+    batchState.totalBatches > 1
+      ? `Elegí ${cap === 1 ? '1 foto' : `hasta ${cap} fotos`}. Te mostramos en vivo si se leyó bien antes de la próxima tanda.`
+      : 'Elegí tus fotos y mirá en vivo las direcciones leídas.';
 
   const queue = $('upload-queue');
-  queue.hidden = false;
+  queue.hidden = !hasItems;
+  queue.innerHTML = batchState.items
+    .map((it) => {
+      const cls = it.status === 'issue' ? 'has-issue' : it.status === 'ok' || it.status === 'resolved' ? 'is-ok' : '';
+      const stCls = it.status === 'issue' ? 'err' : it.status === 'ok' || it.status === 'resolved' ? 'ok' : '';
+      const foundHtml =
+        it.found && it.found.length
+          ? `<ul class="upload-item-found">${it.found.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`
+          : '';
+      const actionsHtml =
+        it.status === 'issue'
+          ? `<div class="upload-item-actions">
+              <button type="button" class="btn btn-primary btn-sm btn-batch-manual" data-bid="${esc(it.id)}">✏️ Cargar a mano</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-batch-reupload" data-bid="${esc(it.id)}">🔄 Resubir esta foto</button>
+              <button type="button" class="btn btn-outline btn-sm btn-batch-skip" data-bid="${esc(it.id)}">Omitir</button>
+            </div>
+            <div class="upload-inline-form" data-inline-for="${esc(it.id)}" hidden>
+              <div class="entry-grid">
+                <div class="mini-field">
+                  <label>Calle</label>
+                  <input type="text" class="bf-calle" placeholder="Ej: Directorio" />
+                </div>
+                <div class="mini-field">
+                  <label>Altura</label>
+                  <input type="text" class="bf-altura" placeholder="Ej: 689" inputmode="numeric" />
+                </div>
+              </div>
+              <div class="mini-field" style="margin-bottom:8px;">
+                <label>Localidad</label>
+                <input type="text" class="bf-loc" placeholder="Ej: Tortuguitas, Pilar..." value="${esc(state.workingZone && state.workingZone !== 'auto' ? ZONE_DEFAULT_LOCALIDAD[state.workingZone] || '' : dominantLocalityFromEntries(state.entries) || '')}" />
+              </div>
+              <button type="button" class="btn btn-primary btn-sm btn-block btn-bf-save" data-bid="${esc(it.id)}">Guardar dirección y marcar resuelta</button>
+            </div>`
+          : '';
+      return `
+        <div class="upload-item ${cls}" data-bid="${esc(it.id)}">
+          <div class="upload-item-top">
+            <img class="upload-thumb" src="${it.thumbUrl}" alt="" />
+            <div class="upload-item-info">
+              <div class="upload-item-name">${esc(it.name)}</div>
+              <div class="upload-item-state ${stCls}">${esc(it.message)}</div>
+              ${foundHtml}
+            </div>
+          </div>
+          ${actionsHtml}
+        </div>`;
+    })
+    .join('');
 
-  let totalAdded = 0;
-  for (const file of files) {
-    const row = document.createElement('div');
-    row.className = 'upload-item';
-    const thumbUrl = URL.createObjectURL(file);
-    row.innerHTML = `
-      <img class="upload-thumb" src="${thumbUrl}" alt="" />
-      <div class="upload-item-info">
-        <div class="upload-item-name">${esc(file.name)}</div>
-        <div class="upload-item-state">Leyendo direcciones con IA...</div>
-      </div>
-    `;
-    queue.appendChild(row);
-    const stEl = row.querySelector('.upload-item-state');
-
-    try {
-      const dataUrl = await fileToCompressedDataUrl(file);
-      const zonaHint = state.workingZone && state.workingZone !== 'auto' ? ZONE_DEFAULT_LOCALIDAD[state.workingZone] : null;
-      const res = await fetch('/api/leer-captura', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: dataUrl, zonaHint }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Error al leer la captura.');
-      const pedidos = data.pedidos || [];
-      let addedFromFile = 0;
-      for (const p of pedidos) {
-        const sig = [p.calle, p.altura, p.localidad, p.texto_original].map((x) => String(x || '').trim().toLowerCase()).join('|');
-        const already = state.entries.some(
-          (ex) => [ex.calle, ex.altura, ex.localidad, ex.texto_original].map((x) => String(x || '').trim().toLowerCase()).join('|') === sig,
-        );
-        if (already) continue;
-        const cleanAuto = p.calle && p.altura && p.localidad && (!p.problemas || p.problemas.length === 0);
-        state.entries.push({ ...p, id: uid(), confirmada: Boolean(cleanAuto), forced: null });
-        totalAdded++;
-        addedFromFile++;
+  queue.querySelectorAll('.btn-batch-manual').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const box = queue.querySelector(`[data-inline-for="${btn.dataset.bid}"]`);
+      if (box) {
+        box.hidden = !box.hidden;
+        if (!box.hidden) box.querySelector('.bf-calle')?.focus();
       }
-      stEl.textContent = addedFromFile
-        ? `Listo: ${addedFromFile} ${addedFromFile === 1 ? 'pedido nuevo' : 'pedidos nuevos'}`
-        : pedidos.length
-          ? 'Ya estaban cargados en la lista (se evitaron duplicados)'
-          : `No se vieron pedidos en esta imagen${data.notas ? ` (${data.notas})` : ''}`;
-      stEl.className = 'upload-item-state ' + (pedidos.length ? 'ok' : 'err');
-    } catch (e) {
-      stEl.textContent = e.message;
-      stEl.className = 'upload-item-state err';
-    }
-  }
+    });
+  });
 
+  queue.querySelectorAll('.btn-bf-save').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const box = queue.querySelector(`[data-inline-for="${btn.dataset.bid}"]`);
+      const item = batchState.items.find((x) => x.id === btn.dataset.bid);
+      if (!box || !item) return;
+      const calle = box.querySelector('.bf-calle')?.value.trim();
+      const altura = box.querySelector('.bf-altura')?.value.trim();
+      const loc = box.querySelector('.bf-loc')?.value.trim();
+      if (!calle) {
+        showError('Escribí al menos el nombre de la calle para guardarla.');
+        return;
+      }
+      showError(null);
+      state.entries.push({
+        id: uid(),
+        texto_original: `(Cargada a mano desde ${item.name})`,
+        calle,
+        altura: altura || null,
+        localidad: loc || null,
+        piso: null,
+        depto: null,
+        observaciones: null,
+        destinatario: null,
+        paquetes: 1,
+        problemas: [],
+        confirmada: true,
+        forced: null,
+      });
+      applyWorkingZoneToEntries();
+      state.plan = null;
+      saveState();
+      $('count-entries').textContent = String(state.entries.length);
+      item.status = 'resolved';
+      item.message = '✅ Cargada a mano y resuelta';
+      item.found = [`${calle}${altura ? ' ' + altura : ''}${loc ? ' · ' + loc : ''}`];
+      renderBatchUi();
+    });
+  });
+
+  queue.querySelectorAll('.btn-batch-reupload').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      batchState.reuploadTargetId = btn.dataset.bid;
+      $('inp-reupload-single').click();
+    });
+  });
+
+  queue.querySelectorAll('.btn-batch-skip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = batchState.items.find((x) => x.id === btn.dataset.bid);
+      if (!item) return;
+      item.status = 'resolved';
+      item.message = 'Omitida por el repartidor';
+      renderBatchUi();
+    });
+  });
+
+  const footer = $('batch-footer');
+  footer.hidden = !hasItems || loadingAny;
+  if (!footer.hidden) {
+    const verdict = $('batch-verdict');
+    const btnNext = $('btn-next-batch');
+    const btnFinish = $('btn-finish-batches');
+    const isLast = batchState.currentBatch >= batchState.totalBatches;
+
+    if (issues.length > 0) {
+      verdict.className = 'batch-verdict warn';
+      verdict.textContent = `⚠️ Atención en Tanda ${batchState.currentBatch}: ${issues.length} ${issues.length === 1 ? 'captura tuvo problema' : 'capturas tuvieron problemas'}. Corregila, resubila u omitila arriba antes de seguir.`;
+      btnNext.textContent = isLast
+        ? `Seguir igual y revisar los ${state.entries.length} pedidos`
+        : `Seguir igual a la Tanda ${batchState.currentBatch + 1}`;
+      btnNext.className = 'btn btn-secondary btn-block';
+    } else {
+      verdict.className = 'batch-verdict ok';
+      verdict.textContent = `✅ ¡Tanda ${batchState.currentBatch} leída perfecto! Llevás ${state.entries.length} ${state.entries.length === 1 ? 'pedido listo' : 'pedidos listos'}.`;
+      btnNext.textContent = isLast
+        ? `✅ Listo · Revisar los ${state.entries.length} pedidos y armar mapa`
+        : `➡️ Subir Tanda ${batchState.currentBatch + 1} (hasta ${Math.min(BATCH_SIZE, Math.max(1, batchState.plannedTotal - doneCount))} capturas)`;
+      btnNext.className = 'btn btn-primary btn-block';
+    }
+    btnFinish.hidden = isLast || state.entries.length === 0;
+    btnFinish.textContent = `Terminar acá y armar ruta con ${state.entries.length} pedidos`;
+  }
+}
+
+async function processSingleBatchFile(file, item) {
+  try {
+    const dataUrl = await fileToCompressedDataUrl(file);
+    const zonaHint = state.workingZone && state.workingZone !== 'auto' ? ZONE_DEFAULT_LOCALIDAD[state.workingZone] : null;
+    const res = await fetch('/api/leer-captura', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: dataUrl, zonaHint }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al leer la captura.');
+    const pedidos = data.pedidos || [];
+    let addedFromFile = 0;
+    const foundLabels = [];
+    let hasDoubt = false;
+
+    for (const p of pedidos) {
+      const label = `${p.calle || '(sin calle)'}${p.altura ? ' ' + p.altura : ''}${p.localidad ? ' · ' + p.localidad : ''}${p.paquetes > 1 ? ` (${p.paquetes} paq.)` : ''}`;
+      foundLabels.push(label);
+      if (p.problemas?.length) hasDoubt = true;
+
+      const sig = [p.calle, p.altura, p.localidad, p.texto_original].map((x) => String(x || '').trim().toLowerCase()).join('|');
+      const already = state.entries.some(
+        (ex) => [ex.calle, ex.altura, ex.localidad, ex.texto_original].map((x) => String(x || '').trim().toLowerCase()).join('|') === sig,
+      );
+      if (already) continue;
+      const cleanAuto = p.calle && p.altura && p.localidad && (!p.problemas || p.problemas.length === 0);
+      state.entries.push({ ...p, id: uid(), confirmada: Boolean(cleanAuto), forced: null });
+      addedFromFile++;
+    }
+
+    if (pedidos.length === 0) {
+      item.status = 'issue';
+      item.message = `No pude leer direcciones claras en esta foto${data.notas ? ` (${data.notas})` : ''}`;
+      item.found = [];
+    } else if (hasDoubt) {
+      item.status = 'issue';
+      item.message = `Leí ${pedidos.length} pedido(s), pero alguno tiene duda de lectura:`;
+      item.found = foundLabels;
+    } else {
+      item.status = 'ok';
+      item.message = addedFromFile
+        ? `✅ Listo: ${addedFromFile} ${addedFromFile === 1 ? 'pedido leído' : 'pedidos leídos'}`
+        : '✅ Ya estaban cargados (sin duplicados)';
+      item.found = foundLabels;
+    }
+  } catch (e) {
+    item.status = 'issue';
+    item.message = e.message || 'Error al procesar esta foto.';
+    item.found = [];
+  }
   applyWorkingZoneToEntries();
   state.plan = null;
   saveState();
   $('count-entries').textContent = String(state.entries.length);
-  if (totalAdded > 0) {
-    goStep(3);
+  renderBatchUi();
+}
+
+document.querySelectorAll('[data-batch-qty]').forEach((chip) => {
+  chip.addEventListener('click', () => startBatchSession(chip.dataset.batchQty));
+});
+
+$('btn-start-batches').addEventListener('click', () => {
+  startBatchSession($('inp-batch-total').value);
+});
+
+$('btn-change-batch-qty').addEventListener('click', () => {
+  $('batch-setup-box').hidden = false;
+  $('batch-active-box').hidden = true;
+});
+
+$('btn-next-batch').addEventListener('click', () => {
+  if (batchState.currentBatch >= batchState.totalBatches) {
+    if (state.entries.length > 0) goStep(3);
+    else showError('Todavía no hay pedidos cargados para revisar.');
+    return;
+  }
+  batchState.processedBefore += batchState.items.length;
+  batchState.currentBatch++;
+  batchState.items = [];
+  renderBatchUi();
+});
+
+$('btn-finish-batches').addEventListener('click', () => {
+  if (state.entries.length > 0) goStep(3);
+});
+
+$('inp-reupload-single').addEventListener('change', async (ev) => {
+  const file = ev.target.files?.[0];
+  ev.target.value = '';
+  if (!file || !batchState.reuploadTargetId) return;
+  const item = batchState.items.find((x) => x.id === batchState.reuploadTargetId);
+  batchState.reuploadTargetId = null;
+  if (!item) return;
+  item.name = file.name;
+  item.thumbUrl = URL.createObjectURL(file);
+  item.status = 'loading';
+  item.message = '⏳ Leyendo la captura nueva...';
+  item.found = [];
+  renderBatchUi();
+  await processSingleBatchFile(file, item);
+});
+
+$('inp-screenshots').addEventListener('change', async (ev) => {
+  const allFiles = Array.from(ev.target.files || []);
+  ev.target.value = '';
+  if (!allFiles.length) return;
+  showError(null);
+
+  if (!batchState.active) {
+    startBatchSession(Math.max(3, allFiles.length));
+  }
+
+  const maxThisBatch = remainingInCurrentBatch();
+  const files = allFiles.slice(0, maxThisBatch);
+  if (allFiles.length > maxThisBatch) {
+    showError(
+      `Elegiste ${allFiles.length} fotos: proceso las primeras ${maxThisBatch} en esta Tanda ${batchState.currentBatch} para revisarlas en vivo. Las otras ${allFiles.length - maxThisBatch} subilas en la tanda siguiente.`,
+    );
+  }
+
+  const newItems = files.map((file) => ({
+    id: uid(),
+    name: file.name,
+    thumbUrl: URL.createObjectURL(file),
+    status: 'loading',
+    message: '⏳ Leyendo direcciones...',
+    found: [],
+  }));
+  batchState.items.push(...newItems);
+  renderBatchUi();
+
+  for (let i = 0; i < files.length; i++) {
+    await processSingleBatchFile(files[i], newItems[i]);
   }
 });
 
@@ -705,6 +973,12 @@ $('btn-clear-from-2').addEventListener('click', () => {
   state.plan = null;
   state.delivered = {};
   saveState();
+  batchState.active = false;
+  batchState.items = [];
+  batchState.processedBefore = 0;
+  batchState.currentBatch = 1;
+  $('batch-setup-box').hidden = false;
+  $('batch-active-box').hidden = true;
   $('upload-queue').innerHTML = '';
   $('upload-queue').hidden = true;
   $('count-entries').textContent = '0';
